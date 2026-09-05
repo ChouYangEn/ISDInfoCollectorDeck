@@ -1,0 +1,65 @@
+"""集中管理路徑與環境變數，其他模組一律從這裡拿設定，不要自己讀 os.environ。"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = PACKAGE_DIR.parent
+
+# 資料放哪裡。預設專案底下的 data/，可以用環境變數搬到別的地方
+# （例如放進 Dropbox / iCloud 目錄就有雲端備份）
+DATA_DIR = Path(os.environ.get("NEWSDESK_DATA_DIR", PROJECT_ROOT / "data"))
+DB_PATH = DATA_DIR / "newsdesk.db"
+
+# 來源設定檔。使用者自己編輯的那份優先，沒有的話用內建預設那份。
+SOURCES_USER = PROJECT_ROOT / "config" / "sources.yaml"
+SOURCES_DEFAULT = PROJECT_ROOT / "config" / "sources.default.yaml"
+
+# --- 伺服器 ---
+HOST = os.environ.get("NEWSDESK_HOST", "127.0.0.1")
+PORT = int(os.environ.get("NEWSDESK_PORT", "5111"))
+
+# --- AI ---
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+AI_MODEL = os.environ.get("NEWSDESK_AI_MODEL", "claude-sonnet-4-6").strip()
+AI_ENABLED = bool(ANTHROPIC_API_KEY)
+
+# --- 抓取行為 ---
+AUTO_FETCH_MINUTES = int(os.environ.get("NEWSDESK_AUTO_FETCH_MINUTES", "60"))
+CRAWL_DELAY = float(os.environ.get("NEWSDESK_CRAWL_DELAY", "1.5"))
+MAX_WORKERS = int(os.environ.get("NEWSDESK_MAX_WORKERS", "6"))
+HTTP_TIMEOUT = int(os.environ.get("NEWSDESK_HTTP_TIMEOUT", "20"))
+
+# 一次抓取最多對幾篇文章做全文擷取。設太大第一次跑會很久，也比較容易被擋。
+MAX_EXTRACT_PER_RUN = int(os.environ.get("NEWSDESK_MAX_EXTRACT_PER_RUN", "120"))
+
+# 幾天前的文章就不要再抓進來了（避免第一次跑把整個 feed 的歷史全吃進來）
+MAX_ARTICLE_AGE_DAYS = int(os.environ.get("NEWSDESK_MAX_ARTICLE_AGE_DAYS", "14"))
+
+# 這是本機個人工具，User-Agent 誠實寫出來是誰在抓，方便對方站方辨識。
+USER_AGENT = os.environ.get(
+    "NEWSDESK_USER_AGENT",
+    "newsdesk/1.0 (personal reading archive; single user; contact: local)",
+)
+
+# --- 選用整合 ---
+DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+
+# 分類的顯示名稱與排序。要加分類就改這裡，順序就是分頁順序。
+CATEGORIES = [
+    {"key": "tech", "label": "科技"},
+    {"key": "ai", "label": "AI 發展"},
+    {"key": "finance", "label": "金融財經"},
+    {"key": "chips", "label": "半導體"},
+    {"key": "world", "label": "國際快訊"},
+    {"key": "startup", "label": "創業思維"},
+    {"key": "science", "label": "物理與數學"},
+    {"key": "gaming", "label": "遊戲產業"},
+]
+CATEGORY_LABELS = {c["key"]: c["label"] for c in CATEGORIES}
+
+
+def ensure_dirs() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)

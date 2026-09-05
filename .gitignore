@@ -1,0 +1,33 @@
+# --- 你的資料，絕對不要進版控 ---
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# --- 祕密 ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- 編輯器 / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- 日誌與暫存 ---
+*.log
+logs/
+tmp/

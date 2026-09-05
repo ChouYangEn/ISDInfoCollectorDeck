@@ -1,0 +1,15 @@
+# 核心
+Flask>=3.0,<4.0
+requests>=2.31
+feedparser>=6.0.11
+PyYAML>=6.0
+python-dateutil>=2.8
+
+# 全文擷取（把整篇文章從網頁裡挖出來封存）
+trafilatura>=1.8
+
+# 選用：更好的編碼偵測，trafilatura 會自動使用
+charset-normalizer>=3.3
+
+# 開發用（不裝也能跑）
+# pytest>=8.0
