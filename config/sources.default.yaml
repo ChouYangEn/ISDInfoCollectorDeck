@@ -1,0 +1,547 @@
+# =============================================================================
+# 預設來源清單
+# =============================================================================
+# 這份是「出廠設定」，不要直接改它。
+# 要加減來源請複製一份：
+#     cp config/sources.default.yaml config/sources.yaml
+# 程式會優先讀 config/sources.yaml，沒有才讀這份。
+#
+# 每一筆的欄位：
+#   key        必填，英數與底線，全域唯一，改了等於換一個新來源（舊文章會留著）
+#   name       顯示名稱
+#   category   tech / ai / finance / chips / world / startup / science / gaming
+#   kind       rss | reddit | hackernews | manual
+#   url        rss 就填 feed 網址；reddit 填 subreddit 名稱；manual 填要點開的網址
+#   home_url   來源首頁，UI 上會連過去（選填）
+#   lang       zh-TW / en（選填，AI 摘要會參考）
+#   enabled    false 就暫時停用，不刪掉
+#   full_text  false = 只留 feed 摘要，不去原站抓全文
+#   note       給你自己看的備註
+#
+# ⚠️ 重要：RSS 網址會改、會停。第一次跑之前先執行
+#       python -m newsdesk.cli doctor
+#    它會一個一個連連看，把死掉的列出來，你再回來這裡修。
+#    我沒辦法保證下面每一條在你跑的當下都活著。
+# =============================================================================
+
+sources:
+
+  # ---------------------------------------------------------------- 科技 ----
+  - key: technews
+    name: 科技新報 TechNews
+    category: tech
+    kind: rss
+    url: https://technews.tw/feed/
+    home_url: https://technews.tw/
+    lang: zh-TW
+
+  - key: inside
+    name: INSIDE 硬塞的網路趨勢觀察
+    category: tech
+    kind: rss
+    url: https://www.inside.com.tw/feed/rss
+    home_url: https://www.inside.com.tw/
+    lang: zh-TW
+
+  - key: bnext
+    name: 數位時代 bnext
+    category: tech
+    kind: rss
+    url: https://www.bnext.com.tw/rss
+    home_url: https://www.bnext.com.tw/
+    lang: zh-TW
+
+  - key: hn_front
+    name: Hacker News 熱門
+    category: tech
+    kind: hackernews
+    url: frontpage
+    home_url: https://news.ycombinator.com/
+    lang: en
+    full_text: true
+    note: 只收 100 分以上，避免洗版
+
+  - key: arstechnica
+    name: Ars Technica
+    category: tech
+    kind: rss
+    url: https://feeds.arstechnica.com/arstechnica/index
+    home_url: https://arstechnica.com/
+    lang: en
+
+  - key: theverge
+    name: The Verge
+    category: tech
+    kind: rss
+    url: https://www.theverge.com/rss/index.xml
+    home_url: https://www.theverge.com/
+    lang: en
+
+  - key: techcrunch
+    name: TechCrunch
+    category: tech
+    kind: rss
+    url: https://techcrunch.com/feed/
+    home_url: https://techcrunch.com/
+    lang: en
+
+  # ------------------------------------------------------------- AI 發展 ----
+  - key: arxiv_ai
+    name: arXiv cs.AI
+    category: ai
+    kind: rss
+    url: https://rss.arxiv.org/rss/cs.AI
+    home_url: https://arxiv.org/list/cs.AI/recent
+    lang: en
+    full_text: false
+    note: 論文摘要就夠了，不去抓 PDF 全文
+
+  - key: arxiv_lg
+    name: arXiv cs.LG（機器學習）
+    category: ai
+    kind: rss
+    url: https://rss.arxiv.org/rss/cs.LG
+    home_url: https://arxiv.org/list/cs.LG/recent
+    lang: en
+    full_text: false
+
+  - key: arxiv_cl
+    name: arXiv cs.CL（語言模型）
+    category: ai
+    kind: rss
+    url: https://rss.arxiv.org/rss/cs.CL
+    home_url: https://arxiv.org/list/cs.CL/recent
+    lang: en
+    full_text: false
+
+  - key: hf_blog
+    name: Hugging Face Blog
+    category: ai
+    kind: rss
+    url: https://huggingface.co/blog/feed.xml
+    home_url: https://huggingface.co/blog
+    lang: en
+
+  - key: openai_news
+    name: OpenAI News
+    category: ai
+    kind: rss
+    url: https://openai.com/news/rss.xml
+    home_url: https://openai.com/news/
+    lang: en
+
+  - key: deepmind
+    name: Google DeepMind Blog
+    category: ai
+    kind: rss
+    url: https://deepmind.google/blog/rss.xml
+    home_url: https://deepmind.google/discover/blog/
+    lang: en
+
+  - key: mit_tr_ai
+    name: MIT Technology Review — AI
+    category: ai
+    kind: rss
+    url: https://www.technologyreview.com/topic/artificial-intelligence/feed
+    home_url: https://www.technologyreview.com/
+    lang: en
+
+  - key: r_localllama
+    name: r/LocalLLaMA
+    category: ai
+    kind: reddit
+    url: LocalLLaMA
+    lang: en
+    full_text: false
+
+  - key: r_machinelearning
+    name: r/MachineLearning
+    category: ai
+    kind: reddit
+    url: MachineLearning
+    lang: en
+    full_text: false
+
+  - key: anthropic_news
+    name: Anthropic 官方公告
+    category: ai
+    kind: manual
+    url: https://www.anthropic.com/news
+    lang: en
+    note: 目前沒找到公開 RSS，列成手動點開的書籤
+
+  # --------------------------------------------------------- 金融財經 ------
+  - key: cnyes
+    name: 鉅亨網 頭條
+    category: finance
+    kind: rss
+    url: https://news.cnyes.com/rss/v1/news/category/headline
+    home_url: https://news.cnyes.com/
+    lang: zh-TW
+
+  - key: udn_money
+    name: 經濟日報 財經焦點
+    category: finance
+    kind: rss
+    url: https://money.udn.com/rssfeed/news/1001/5591?ch=money
+    home_url: https://money.udn.com/
+    lang: zh-TW
+
+  - key: businessweekly
+    name: 商業周刊
+    category: finance
+    kind: rss
+    url: https://www.businessweekly.com.tw/rss/
+    home_url: https://www.businessweekly.com.tw/
+    lang: zh-TW
+    note: 網址不確定，doctor 掛掉的話去首頁翻 RSS 連結
+
+  - key: wealth
+    name: 財訊
+    category: finance
+    kind: rss
+    url: https://www.wealth.com.tw/rss
+    home_url: https://www.wealth.com.tw/
+    lang: zh-TW
+    note: 網址不確定
+
+  - key: cw
+    name: 天下雜誌
+    category: finance
+    kind: rss
+    url: https://www.cw.com.tw/rss/all.xml
+    home_url: https://www.cw.com.tw/
+    lang: zh-TW
+    note: 網址不確定
+
+  - key: marketwatch
+    name: MarketWatch Top Stories
+    category: finance
+    kind: rss
+    url: https://feeds.content.dowjones.io/public/rss/mw_topstories
+    home_url: https://www.marketwatch.com/
+    lang: en
+
+  - key: yahoo_finance
+    name: Yahoo Finance
+    category: finance
+    kind: rss
+    url: https://finance.yahoo.com/news/rssindex
+    home_url: https://finance.yahoo.com/
+    lang: en
+
+  - key: cnbc_finance
+    name: CNBC Finance
+    category: finance
+    kind: rss
+    url: https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664
+    home_url: https://www.cnbc.com/finance/
+    lang: en
+
+  # ----------------------------------------------------------- 半導體 ------
+  - key: tomshardware
+    name: Tom's Hardware
+    category: chips
+    kind: rss
+    url: https://www.tomshardware.com/feeds/all
+    home_url: https://www.tomshardware.com/
+    lang: en
+
+  - key: semianalysis
+    name: SemiAnalysis
+    category: chips
+    kind: rss
+    url: https://www.semianalysis.com/feed
+    home_url: https://www.semianalysis.com/
+    lang: en
+    note: 部分文章付費牆，全文可能只抓到前段
+
+  - key: eetimes
+    name: EE Times
+    category: chips
+    kind: rss
+    url: https://www.eetimes.com/feed/
+    home_url: https://www.eetimes.com/
+    lang: en
+
+  - key: ieee_semi
+    name: IEEE Spectrum — Semiconductors
+    category: chips
+    kind: rss
+    url: https://spectrum.ieee.org/feeds/topic/semiconductors.rss
+    home_url: https://spectrum.ieee.org/
+    lang: en
+
+  - key: trendforce
+    name: TrendForce 產業新聞
+    category: chips
+    kind: rss
+    url: https://www.trendforce.com/rss/news
+    home_url: https://www.trendforce.com/
+    lang: zh-TW
+    note: 網址不確定
+
+  - key: digitimes_manual
+    name: DIGITIMES（付費牆，手動看）
+    category: chips
+    kind: manual
+    url: https://www.digitimes.com.tw/
+    lang: zh-TW
+    note: 內容付費，不做程式化抓取
+
+  # -------------------------------------------------------- 國際快訊 -------
+  - key: cna_world
+    name: 中央社 國際
+    category: world
+    kind: rss
+    url: https://feeds.feedburner.com/rsscna/intworld
+    home_url: https://www.cna.com.tw/list/aopl.aspx
+    lang: zh-TW
+
+  - key: storm
+    name: 風傳媒
+    category: world
+    kind: rss
+    url: https://www.storm.mg/feeds/all
+    home_url: https://www.storm.mg/
+    lang: zh-TW
+
+  - key: yahoo_tw
+    name: Yahoo 奇摩新聞
+    category: world
+    kind: rss
+    url: https://tw.news.yahoo.com/rss/
+    home_url: https://tw.news.yahoo.com/
+    lang: zh-TW
+
+  - key: bbc_world
+    name: BBC World
+    category: world
+    kind: rss
+    url: https://feeds.bbci.co.uk/news/world/rss.xml
+    home_url: https://www.bbc.com/news/world
+    lang: en
+
+  - key: guardian_world
+    name: The Guardian World
+    category: world
+    kind: rss
+    url: https://www.theguardian.com/world/rss
+    home_url: https://www.theguardian.com/world
+    lang: en
+
+  - key: aljazeera
+    name: Al Jazeera
+    category: world
+    kind: rss
+    url: https://www.aljazeera.com/xml/rss/all.xml
+    home_url: https://www.aljazeera.com/
+    lang: en
+
+  - key: npr_world
+    name: NPR World
+    category: world
+    kind: rss
+    url: https://feeds.npr.org/1004/rss.xml
+    home_url: https://www.npr.org/sections/world/
+    lang: en
+
+  # -------------------------------------------------------- 創業思維 -------
+  - key: a16z
+    name: a16z
+    category: startup
+    kind: rss
+    url: https://a16z.com/feed/
+    home_url: https://a16z.com/
+    lang: en
+
+  - key: yc_blog
+    name: Y Combinator Blog
+    category: startup
+    kind: rss
+    url: https://www.ycombinator.com/blog/rss
+    home_url: https://www.ycombinator.com/blog
+    lang: en
+
+  - key: pg_essays
+    name: Paul Graham Essays
+    category: startup
+    kind: rss
+    url: http://www.aaronsw.com/2002/feeds/pgessays.rss
+    home_url: https://paulgraham.com/articles.html
+    lang: en
+
+  - key: stratechery
+    name: Stratechery
+    category: startup
+    kind: rss
+    url: https://stratechery.com/feed/
+    home_url: https://stratechery.com/
+    lang: en
+    note: 多數內容訂閱制，免費 feed 通常只有前幾段
+
+  - key: bothsides
+    name: Both Sides of the Table
+    category: startup
+    kind: rss
+    url: https://bothsidesofthetable.com/feed
+    home_url: https://bothsidesofthetable.com/
+    lang: en
+
+  - key: r_startups
+    name: r/startups
+    category: startup
+    kind: reddit
+    url: startups
+    lang: en
+    full_text: false
+
+  - key: r_entrepreneur
+    name: r/Entrepreneur
+    category: startup
+    kind: reddit
+    url: Entrepreneur
+    lang: en
+    full_text: false
+
+  # --------------------------------------------------- 物理與數學 ----------
+  - key: quanta
+    name: Quanta Magazine
+    category: science
+    kind: rss
+    url: https://api.quantamagazine.org/feed/
+    home_url: https://www.quantamagazine.org/
+    lang: en
+
+  - key: physorg
+    name: Phys.org
+    category: science
+    kind: rss
+    url: https://phys.org/rss-feed/
+    home_url: https://phys.org/
+    lang: en
+
+  - key: aps_physics
+    name: APS Physics（PRL 精選）
+    category: science
+    kind: rss
+    url: https://physics.aps.org/feeds/rss/recent.xml
+    home_url: https://physics.aps.org/
+    lang: en
+    note: 網址不確定
+
+  - key: nature
+    name: Nature
+    category: science
+    kind: rss
+    url: https://www.nature.com/nature.rss
+    home_url: https://www.nature.com/
+    lang: en
+
+  - key: arxiv_quantph
+    name: arXiv quant-ph（量子物理）
+    category: science
+    kind: rss
+    url: https://rss.arxiv.org/rss/quant-ph
+    home_url: https://arxiv.org/list/quant-ph/recent
+    lang: en
+    full_text: false
+
+  - key: arxiv_math_nt
+    name: arXiv math.NT（數論）
+    category: science
+    kind: rss
+    url: https://rss.arxiv.org/rss/math.NT
+    home_url: https://arxiv.org/list/math.NT/recent
+    lang: en
+    full_text: false
+    enabled: false
+    note: 很硬，預設關掉，需要再打開
+
+  - key: newscientist_physics
+    name: New Scientist — Physics
+    category: science
+    kind: rss
+    url: https://www.newscientist.com/subject/physics/feed/
+    home_url: https://www.newscientist.com/subject/physics/
+    lang: en
+
+  # -------------------------------------------------------- 遊戲產業 -------
+  - key: gamesindustry
+    name: GamesIndustry.biz
+    category: gaming
+    kind: rss
+    url: https://www.gamesindustry.biz/feed/news
+    home_url: https://www.gamesindustry.biz/
+    lang: en
+
+  - key: gamedeveloper
+    name: Game Developer
+    category: gaming
+    kind: rss
+    url: https://www.gamedeveloper.com/rss.xml
+    home_url: https://www.gamedeveloper.com/
+    lang: en
+
+  - key: itchio_new
+    name: itch.io 最新上架
+    category: gaming
+    kind: rss
+    url: https://itch.io/feed/new.xml
+    home_url: https://itch.io/games/new-and-popular
+    lang: en
+    full_text: false
+
+  - key: bahamut_gnn
+    name: 巴哈姆特 GNN
+    category: gaming
+    kind: rss
+    url: https://gnn.gamer.com.tw/rss.xml
+    home_url: https://gnn.gamer.com.tw/
+    lang: zh-TW
+
+  - key: eurogamer
+    name: Eurogamer
+    category: gaming
+    kind: rss
+    url: https://www.eurogamer.net/feed
+    home_url: https://www.eurogamer.net/
+    lang: en
+
+  - key: r_gamedev
+    name: r/gamedev
+    category: gaming
+    kind: reddit
+    url: gamedev
+    lang: en
+    full_text: false
+
+  - key: r_indiedev
+    name: r/IndieDev
+    category: gaming
+    kind: reddit
+    url: IndieDev
+    lang: en
+    full_text: false
+
+  - key: crazygames_manual
+    name: CrazyGames 熱門榜（無公開 API）
+    category: gaming
+    kind: manual
+    url: https://www.crazygames.com/new
+    lang: en
+    note: 沒有對外開放排行 API，只能自己點開看
+
+  - key: poki_manual
+    name: Poki 熱門榜（無公開 API）
+    category: gaming
+    kind: manual
+    url: https://poki.com/
+    lang: en
+
+  - key: steam250_manual
+    name: Steam250 各類榜單
+    category: gaming
+    kind: manual
+    url: https://steam250.com/
+    lang: en
