@@ -181,8 +181,11 @@ def sync_to_db(result: LoadResult | None = None) -> dict[str, int]:
                 )
                 stats["added"] += 1
 
-        # 設定檔裡被移除的：停用，但文章留著
+        # 設定檔裡被移除的：停用，但文章留著。
+        # demo_ 開頭的是 `cli demo` 塞的示範來源，本來就不在 YAML 裡，別掃到。
         for key in existing - yaml_keys:
+            if key.startswith("demo_"):
+                continue
             cur = conn.execute(
                 "UPDATE sources SET enabled=0 WHERE key=? AND enabled=1", (key,)
             )

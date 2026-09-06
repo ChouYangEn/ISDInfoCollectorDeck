@@ -185,10 +185,13 @@ CREATE TABLE IF NOT EXISTS meta (
     value TEXT
 );
 
--- 全文檢索。content='' 表示不重複存一份，靠 rowid 對回 articles。
+-- 全文檢索。
+-- 這裡刻意用「一般」FTS5 表（會自己存一份文字），而不是省空間的
+-- contentless 表：contentless 不支援 DELETE，舊版 SQLite 上會直接報錯。
+-- 個人工具，硬碟不值錢，可靠比省空間重要。
 CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
     title, content_text, feed_summary,
-    content='', tokenize='unicode61 remove_diacritics 2'
+    tokenize='unicode61 remove_diacritics 2'
 );
 """
 

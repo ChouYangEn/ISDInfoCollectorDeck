@@ -91,7 +91,7 @@ def pending_extraction(limit: int) -> list[sqlite3.Row]:
         """SELECT a.id, a.url, a.content_html, s.full_text
            FROM articles a JOIN sources s ON s.key = a.source_key
            WHERE a.extract_status='pending'
-           ORDER BY a.published_at DESC NULLS LAST, a.id DESC
+           ORDER BY (a.published_at IS NULL), a.published_at DESC, a.id DESC
            LIMIT ?""",
         (limit,),
     ).fetchall()
@@ -152,7 +152,7 @@ def list_articles(*, category: str | None = None, status: str = "all",
         f"""SELECT {ARTICLE_LIST_FIELDS}
             FROM articles a {join}
             WHERE {clause}
-            ORDER BY a.published_at DESC NULLS LAST, a.id DESC
+            ORDER BY (a.published_at IS NULL), a.published_at DESC, a.id DESC
             LIMIT ? OFFSET ?""",
         params + [limit, offset],
     ).fetchall()

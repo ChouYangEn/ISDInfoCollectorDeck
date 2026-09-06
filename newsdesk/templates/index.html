@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>情報桌</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+
+<div class="desk">
+
+  <!-- ══════════════════════════════════ 左：檢索 ══════════════════════════ -->
+  <aside class="rail">
+    <div class="rail-head">
+      <span class="wordmark">情報桌</span>
+      <button id="theme-toggle" class="icon-btn" title="切換日間／夜間" aria-label="切換日間或夜間顯示">◐</button>
+    </div>
+
+    <form id="search-form" class="search" role="search">
+      <input id="search-input" type="search" placeholder="搜尋封存的全文" autocomplete="off"
+             aria-label="搜尋已封存的文章全文">
+    </form>
+
+    <nav class="filters" aria-label="閱讀狀態">
+      <button class="filter is-on" data-status="unread"><span>未讀</span><em id="c-unread">0</em></button>
+      <button class="filter" data-status="all"><span>全部</span><em id="c-all">0</em></button>
+      <button class="filter" data-status="kept"><span>保留</span><em id="c-kept">0</em></button>
+      <button class="filter" data-status="read"><span>讀過</span><em id="c-read">0</em></button>
+    </nav>
+
+    <div class="rail-block">
+      <h2 class="rail-title">來源</h2>
+      <div id="source-list" class="source-list"><p class="rail-empty">載入中</p></div>
+    </div>
+
+    <div class="rail-block" id="tag-block" hidden>
+      <h2 class="rail-title">標籤</h2>
+      <div id="tag-list" class="tag-cloud"></div>
+    </div>
+
+    <div class="rail-foot">
+      <button id="fetch-btn" class="pull-btn">抓取新資料</button>
+      <div id="fetch-status" class="fetch-status">尚未抓取過</div>
+      <div class="progress" id="progress" hidden><i id="progress-bar"></i></div>
+      <a class="rail-link" href="/api/health" target="_blank" rel="noopener">來源健康狀況</a>
+    </div>
+  </aside>
+
+  <!-- ══════════════════════════════════ 中：檯面 ══════════════════════════ -->
+  <main class="main">
+
+    <div class="tabs" role="tablist" aria-label="主題分類">
+      <button class="tab is-on" data-category="all" role="tab" aria-selected="true">全部</button>
+      {% for c in categories %}
+      <button class="tab" data-category="{{ c.key }}" role="tab" aria-selected="false">
+        {{ c.label }}<em class="tab-count" data-count-for="{{ c.key }}"></em>
+      </button>
+      {% endfor %}
+    </div>
+
+    <div class="sheet">
+
+      <!-- 清單視圖 -->
+      <section id="view-list">
+        <header class="standfirst">
+          <p id="standfirst-line">正在整理檯面上的東西</p>
+          <div class="standfirst-tools">
+            <button id="digest-btn" class="ghost-btn">整理成簡報</button>
+            <button id="mark-page-btn" class="ghost-btn">這頁全部標為讀過</button>
+          </div>
+        </header>
+
+        <div id="digest" class="digest" hidden>
+          <div class="digest-head">
+            <h2 id="digest-title">簡報</h2>
+            <button id="digest-close" class="icon-btn" aria-label="收起簡報">×</button>
+          </div>
+          <div id="digest-body" class="digest-body"></div>
+        </div>
+
+        <div id="list" class="list" role="list"></div>
+        <div id="list-foot" class="list-foot"></div>
+      </section>
+
+      <!-- 閱讀視圖 -->
+      <section id="view-reader" hidden>
+        <button id="back-btn" class="back-btn">回清單</button>
+        <article class="reader">
+          <p class="reader-source" id="reader-source"></p>
+          <h1 class="reader-title" id="reader-title"></h1>
+          <p class="reader-meta" id="reader-meta"></p>
+          <div class="reader-notice" id="reader-notice" hidden></div>
+          <div class="reader-body" id="reader-body"></div>
+        </article>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- ══════════════════════════════════ 右：檢視器 ════════════════════════ -->
+  <aside class="inspector" id="inspector">
+
+    <div id="inspector-empty" class="inspector-empty">
+      <h2 class="rail-title">檢視器</h2>
+      <p>選一篇文章，這裡會出現它的來源、封存狀態，還有你替它留的筆記與標籤。</p>
+      <div id="recent-notes"></div>
+    </div>
+
+    <div id="inspector-detail" hidden>
+      <h2 class="rail-title">檢視器</h2>
+
+      <p class="insp-title" id="insp-title"></p>
+
+      <dl class="facts" id="insp-facts"></dl>
+
+      <div class="insp-actions">
+        <button id="read-btn" class="act-btn">標記為讀過</button>
+        <button id="keep-btn" class="act-btn">保留</button>
+        <a id="open-link" class="act-btn" href="#" target="_blank" rel="noopener">開啟原文</a>
+        <button id="summarize-btn" class="act-btn">AI 摘要這篇</button>
+      </div>
+
+      <div id="insp-summary" class="insp-summary" hidden></div>
+
+      <div class="insp-block">
+        <h3 class="insp-label">評分</h3>
+        <div class="rating" id="rating" role="radiogroup" aria-label="給這篇文章評分">
+          <button data-rating="1" aria-label="1 分">1</button>
+          <button data-rating="2" aria-label="2 分">2</button>
+          <button data-rating="3" aria-label="3 分">3</button>
+          <button data-rating="4" aria-label="4 分">4</button>
+          <button data-rating="5" aria-label="5 分">5</button>
+        </div>
+      </div>
+
+      <div class="insp-block">
+        <h3 class="insp-label">標籤</h3>
+        <div id="tag-chips" class="chips"></div>
+        <input id="tag-input" class="line-input" placeholder="打字後按 Enter 新增" aria-label="新增標籤">
+      </div>
+
+      <div class="insp-block">
+        <h3 class="insp-label">我的筆記</h3>
+        <div id="note-list" class="note-list"></div>
+        <textarea id="note-input" class="note-input" rows="3"
+                  placeholder="寫下你的想法。這些之後會餵給 AI 做二次整理。"
+                  aria-label="新增筆記"></textarea>
+        <button id="note-save" class="act-btn act-primary">存筆記</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>window.NEWSDESK = { aiEnabled: {{ 'true' if ai_enabled else 'false' }}, version: "{{ version }}" };</script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
