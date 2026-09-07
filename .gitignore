@@ -10,6 +10,10 @@ data/
 .env.*
 !.env.example
 
+# --- Node（只有前端測試會用到 jsdom）---
+node_modules/
+package-lock.json
+
 # --- Python ---
 __pycache__/
 *.py[cod]
