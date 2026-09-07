@@ -8,6 +8,45 @@ from pathlib import Path
 PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_DIR.parent
 
+
+def _load_dotenv(path: Path) -> None:
+    """把專案根目錄的 .env 讀進 os.environ。
+
+    為什麼要自己做：Windows 沒有 `set -a && . ./.env` 這種一行搞定的寫法，
+    要嘛每開一個 PowerShell 就手動 $env:X=...，要嘛設成系統環境變數（改一次
+    要重開所有終端機）。兩個都很煩，乾脆讓程式自己讀。
+
+    刻意不裝 python-dotenv —— 格式就這麼簡單，少一個相依套件少一個會壞的東西。
+    支援：KEY=value、# 註解、空行、值兩側的單／雙引號、行首的 export。
+    不支援：變數展開（${FOO}）、跨行的值。
+
+    已經存在的環境變數優先，不覆蓋。這樣你臨時想換一個值，
+    直接在那個終端機 $env:NEWSDESK_PORT=5222 就會蓋過 .env。
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):]
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+# 一定要在下面所有 os.environ.get 之前跑，不然 .env 裡的設定會讀不到
+_load_dotenv(PROJECT_ROOT / ".env")
+
 # 資料放哪裡。預設專案底下的 data/，可以用環境變數搬到別的地方
 # （例如放進 Dropbox / iCloud 目錄就有雲端備份）
 DATA_DIR = Path(os.environ.get("NEWSDESK_DATA_DIR", PROJECT_ROOT / "data"))
