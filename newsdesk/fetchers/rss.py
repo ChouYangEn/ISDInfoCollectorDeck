@@ -38,14 +38,31 @@ def fetch(source: Source, limit: int = 40) -> FetchResult:
 
     parsed = feedparser.parse(resp.content)
 
-    # bozo=1 通常只是 XML 有小瑕疵，feedparser 還是解得出東西。
-    # 只有連一筆都沒有時才當成失敗。
+    # bozo=1 通常只是 XML 有小瑕疵，feedparser 還是解得出東西，不用管。
+    #
+    # 「沒有項目」要分兩種情況，以前混在一起當成失敗，是錯的：
+    #
+    #   a) parsed.version 有值 → 這確實是一份合法的 feed，只是現在是空的。
+    #      arXiv 週末不出刊（feed 裡明寫 <skipDays>Saturday Sunday</skipDays>），
+    #      低產量的部落格也可能好幾週沒東西。這不是壞掉，回 ok 就好，
+    #      否則來源會被塗紅、doctor 也會謊報，害你去修一個沒壞的網址。
+    #
+    #   b) parsed.version 是空字串 → 根本沒解析成 feed。對方回的是 HTML
+    #      （網站改版、feed 搬家、被丟到登入頁），這才是真的要修。
     if not parsed.entries:
+        if parsed.version:
+            return FetchResult(
+                ok=True,
+                items=[],
+                etag=resp.headers.get("ETag"),
+                last_modified=resp.headers.get("Last-Modified"),
+            )
         reason = getattr(parsed, "bozo_exception", None)
         return FetchResult(
             ok=False,
-            error=f"解析不到任何項目{f'（{reason}）' if reason else ''}，"
-                  f"回應開頭：{resp.text[:120]!r}",
+            error=f"這不是一份 feed{f'（{reason}）' if reason else ''}，"
+                  f"對方回的是 {resp.headers.get('Content-Type', '?')}，"
+                  f"開頭：{resp.text[:100]!r}",
         )
 
     items = [_entry_to_item(e) for e in parsed.entries[:limit]]
