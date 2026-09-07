@@ -254,8 +254,8 @@ AI 在這套系統裡真正的價值，是**做你做不到的橫向比對**。�
 .venv\Scripts\python.exe -m newsdesk.cli digest --category ai
 ```
 
-> 這一層需要 `.env` 裡填了 `ANTHROPIC_API_KEY` 才會動。沒填的話前三層照常運作，
-> 只是少了橫向比對這個部分。
+> 這一層需要本機裝好並登入官方 Claude Code（見 README「AI 功能」）。沒裝的話
+> 前三層照常運作，只是少了橫向比對這個部分。
 
 ---
 

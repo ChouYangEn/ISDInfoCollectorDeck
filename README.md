@@ -235,12 +235,21 @@ CrazyGames、Poki、DIGITIMES 這類沒有公開 API 或有付費牆的，我用
 
 ## AI 功能（選用）
 
-沒設 API key 整個系統照樣完整可用，只是少三個功能。要開啟：
+不裝也一樣可以用整個系統，只是少三個功能。開啟方式跟按量計費的 API key 無關 ——
+**走的是本機官方 Claude Code CLI**（透過 vendor 進來的
+[`newsdesk/vendor/claude_subscription.py`](newsdesk/vendor/claude_subscription.py)），
+預設用你**已經在付的 Claude 訂閱額度**，不用另外申請 API key：
 
 ```bash
-export ANTHROPIC_API_KEY="sk-ant-..."
+# 1. 裝官方 Claude Code（還沒裝的話）
+irm https://claude.ai/install.ps1 | iex
+# 2. 登入（會開瀏覽器）
+claude
+# 3. 啟動情報桌，AI 功能自動偵測到就會開
 python run.py
 ```
+
+啟動時終端機會印出「AI 摘要：開啟／關閉」告訴你目前狀態。
 
 | 功能 | 在哪裡 | 做什麼 |
 |---|---|---|
@@ -251,6 +260,11 @@ python run.py
 簡報裡的 `#編號` 可以直接點，跳到那篇文章。
 
 換模型：`export NEWSDESK_AI_MODEL=claude-haiku-4-5-20251001`（便宜快）。
+
+**登入方式**（`NEWSDESK_AI_AUTH`）：`subscription`（預設，用訂閱額度）／
+`apikey`（改用 `ANTHROPIC_API_KEY` 按量計費，仍需裝官方 Claude Code）／
+`auto`（完全照 Claude Code 既有設定）／`off`（整個關掉）。
+每次呼叫的花費上限見 `NEWSDESK_AI_MAX_BUDGET_USD`（預設 $0.50）。
 
 ---
 
@@ -316,8 +330,10 @@ NEWSDESK_PORT=5222 python run.py                # bash
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | 無 | 沒填就沒有 AI 功能，其他照常 |
+| `NEWSDESK_AI_AUTH` | `subscription` | `subscription`／`apikey`／`auto`／`off`，見上方「AI 功能」 |
+| `ANTHROPIC_API_KEY` | 無 | 只有 `NEWSDESK_AI_AUTH=apikey` 才需要 |
 | `NEWSDESK_AI_MODEL` | `claude-sonnet-4-6` | |
+| `NEWSDESK_AI_MAX_BUDGET_USD` | `0.50` | 單次呼叫花費上限（美金） |
 | `NEWSDESK_PORT` | `5111` | |
 | `NEWSDESK_DATA_DIR` | `./data` | 指到雲端同步目錄就有自動備份 |
 | `NEWSDESK_AUTO_FETCH_MINUTES` | `60` | 0 = 關掉自動抓取 |
@@ -389,6 +405,8 @@ newsdesk/
 │   ├── pipeline.py           兩階段抓取流程
 │   ├── scheduler.py          背景自動抓取
 │   ├── ai.py                 Claude 簡報／摘要／二次加工
+│   ├── vendor/
+│   │   └── claude_subscription.py  vendor 自 ClaudeLogin，經官方 Claude Code CLI 呼叫 Claude
 │   ├── web.py                Flask + JSON API
 │   ├── cli.py                命令列
 │   ├── demo.py               示範資料
