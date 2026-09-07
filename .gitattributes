@@ -1,0 +1,19 @@
+# Git 預設會在 checkout 時把換行轉成平台慣例，這對大部分檔案沒差，
+# 但有幾種檔案的換行是會影響能不能執行的，這裡釘死。
+
+# 預設：讓 Git 自己判斷是不是文字檔，工作目錄用平台慣例
+*           text=auto
+
+# Windows 的殼層腳本一定要 CRLF。
+# cmd.exe 遇到只有 LF 的批次檔，在 goto / label 上會出現很難查的行為。
+*.ps1       text eol=crlf
+*.cmd       text eol=crlf
+*.bat       text eol=crlf
+
+# POSIX 腳本一定要 LF，否則 shebang 後面會多一個 \r，
+# 直接變成 "bad interpreter: /usr/bin/env bash^M"
+*.sh        text eol=lf
+
+# 資料庫是二進位，不要碰
+*.db        binary
+*.sqlite3   binary

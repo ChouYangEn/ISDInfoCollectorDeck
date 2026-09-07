@@ -6,8 +6,8 @@
 行為：程式開著的時候，每 AUTO_FETCH_MINUTES 分鐘抓一次。
 設成 0 就完全關掉，只有你按「重新抓取」才會動。
 
-如果你想要「電腦開著就抓，不用開瀏覽器」，用 cron 排 scripts/fetch.sh 更可靠，
-README 有寫。
+如果你想要「電腦開著就抓，不用開瀏覽器」，排一個系統層級的定時工作更可靠
+（Windows 用 scripts\schedule.ps1 註冊工作排程器），README 有寫。
 """
 
 from __future__ import annotations
