@@ -11,6 +11,8 @@
 #   name       顯示名稱
 #   category   tech / ai / finance / chips / world / startup / science / gaming
 #   kind       rss | reddit | hackernews | manual
+#              manual 是「書籤」——這個站沒有公開 feed 或內容在付費牆後面，
+#              程式不會去抓它，只在左欄列一列讓你點過去自己看。
 #   url        rss 就填 feed 網址；reddit 填 subreddit 名稱；manual 填要點開的網址
 #   home_url   來源首頁，UI 上會連過去（選填）
 #   lang       zh-TW / en（選填，AI 摘要會參考）
@@ -18,10 +20,16 @@
 #   full_text  false = 只留 feed 摘要，不去原站抓全文
 #   note       給你自己看的備註
 #
-# ⚠️ 重要：RSS 網址會改、會停。第一次跑之前先執行
+# ⚠️ RSS 網址會改、會停。改完設定先跑：
 #       python -m newsdesk.cli doctor
 #    它會一個一個連連看，把死掉的列出來，你再回來這裡修。
-#    我沒辦法保證下面每一條在你跑的當下都活著。
+#
+#    「抓到 0 筆」不等於壞掉。arXiv 週末不出刊、低產量的部落格好幾週沒
+#    新文章，都會回一份合法但空的 feed，doctor 會顯示 ok — 0 筆。
+#    真正要修的是 doctor 標紅的那些。
+#
+# 要新增來源？貼一個網址給 Claude Code，同時 @ docs/fast_prompt/add_source.md，
+# 它會幫你驗證 feed、決定分類、寫進 config/sources.yaml。
 # =============================================================================
 
 sources:
@@ -44,12 +52,12 @@ sources:
     lang: zh-TW
 
   - key: bnext
-    name: 數位時代 bnext
+    name: 數位時代 bnext（無公開 feed，手動看）
     category: tech
-    kind: rss
-    url: https://www.bnext.com.tw/rss
-    home_url: https://www.bnext.com.tw/
+    kind: manual
+    url: https://www.bnext.com.tw/
     lang: zh-TW
+    note: 全站已經沒有對外的 RSS，首頁也沒有 <link rel=alternate> 可以找
 
   - key: hn_front
     name: Hacker News 熱門
@@ -146,6 +154,8 @@ sources:
     home_url: https://www.technologyreview.com/
     lang: en
 
+  # Reddit 走公開 Atom feed，未登入會被以 IP 限流，抓取器彼此間隔 10 秒送出。
+  # 每多一個 subreddit 就多等十幾秒，也更容易整批被擋，所以只留最有價值的兩個。
   - key: r_localllama
     name: r/LocalLLaMA
     category: ai
@@ -153,6 +163,7 @@ sources:
     url: LocalLLaMA
     lang: en
     full_text: false
+    note: Atom feed 沒有分數與留言數，清單上不會顯示「N 分」
 
   - key: r_machinelearning
     name: r/MachineLearning
@@ -188,31 +199,22 @@ sources:
     lang: zh-TW
 
   - key: businessweekly
-    name: 商業周刊
+    name: 商周財富網
     category: finance
     kind: rss
-    url: https://www.businessweekly.com.tw/rss/
-    home_url: https://www.businessweekly.com.tw/
+    url: https://www.businessweekly.com.tw/feedsec.aspx?feedid=10&channelid=15
+    home_url: https://www.businessweekly.com.tw/channel/wealth/
     lang: zh-TW
-    note: 網址不確定，doctor 掛掉的話去首頁翻 RSS 連結
-
-  - key: wealth
-    name: 財訊
-    category: finance
-    kind: rss
-    url: https://www.wealth.com.tw/rss
-    home_url: https://www.wealth.com.tw/
-    lang: zh-TW
-    note: 網址不確定
+    note: /rss/ 是一頁 HTML 目錄不是 feed。feedid 1/2/5/6 是月刊出刊目錄，
+      更新很慢；10 才是每天更新的財富網文章。
 
   - key: cw
-    name: 天下雜誌
+    name: 天下雜誌（無公開 feed，手動看）
     category: finance
-    kind: rss
-    url: https://www.cw.com.tw/rss/all.xml
-    home_url: https://www.cw.com.tw/
+    kind: manual
+    url: https://www.cw.com.tw/
     lang: zh-TW
-    note: 網址不確定
+    note: rss/all.xml 已 404，站上找不到替代的 feed
 
   - key: marketwatch
     name: MarketWatch Top Stories
@@ -248,13 +250,13 @@ sources:
     lang: en
 
   - key: semianalysis
-    name: SemiAnalysis
+    name: SemiAnalysis（付費牆，手動看）
     category: chips
-    kind: rss
-    url: https://www.semianalysis.com/feed
-    home_url: https://www.semianalysis.com/
+    kind: manual
+    url: https://www.semianalysis.com/
     lang: en
-    note: 部分文章付費牆，全文可能只抓到前段
+    note: 免費 feed 已經一年沒有新文章，內容全部移到付費訂閱。
+      留成書籤，值得的話自己訂。
 
   - key: eetimes
     name: EE Times
@@ -276,10 +278,11 @@ sources:
     name: TrendForce 產業新聞
     category: chips
     kind: rss
-    url: https://www.trendforce.com/rss/news
-    home_url: https://www.trendforce.com/
-    lang: zh-TW
-    note: 網址不確定
+    url: https://www.trendforce.com/news/feed
+    home_url: https://www.trendforce.com/news/
+    lang: en
+    note: 這個 feed 更新很慢（常常一兩個月才動一次），有東西才會出現，
+      不是壞掉。中文內容在 trendforce.com/zh 但沒有對應的 feed。
 
   - key: digitimes_manual
     name: DIGITIMES（付費牆，手動看）
@@ -302,9 +305,10 @@ sources:
     name: 風傳媒
     category: world
     kind: rss
-    url: https://www.storm.mg/feeds/all
+    url: https://www.storm.mg/api/getRss/channel_id/2?path=https%3A%2F%2Fwww.storm.mg%2Farticle
     home_url: https://www.storm.mg/
     lang: zh-TW
+    note: 舊的 /feeds/all 已 404。channel_id 2 是全站，其他分類編號見 storm.mg/feed
 
   - key: yahoo_tw
     name: Yahoo 奇摩新聞
@@ -348,12 +352,12 @@ sources:
 
   # -------------------------------------------------------- 創業思維 -------
   - key: a16z
-    name: a16z
+    name: a16z（無公開 feed，手動看）
     category: startup
-    kind: rss
-    url: https://a16z.com/feed/
-    home_url: https://a16z.com/
+    kind: manual
+    url: https://a16z.com/news-content/
     lang: en
+    note: 2024 年改版後 /feed/、/rss/、wp-json 全部 404，找不到替代的 feed
 
   - key: yc_blog
     name: Y Combinator Blog
@@ -380,30 +384,6 @@ sources:
     lang: en
     note: 多數內容訂閱制，免費 feed 通常只有前幾段
 
-  - key: bothsides
-    name: Both Sides of the Table
-    category: startup
-    kind: rss
-    url: https://bothsidesofthetable.com/feed
-    home_url: https://bothsidesofthetable.com/
-    lang: en
-
-  - key: r_startups
-    name: r/startups
-    category: startup
-    kind: reddit
-    url: startups
-    lang: en
-    full_text: false
-
-  - key: r_entrepreneur
-    name: r/Entrepreneur
-    category: startup
-    kind: reddit
-    url: Entrepreneur
-    lang: en
-    full_text: false
-
   # --------------------------------------------------- 物理與數學 ----------
   - key: quanta
     name: Quanta Magazine
@@ -425,10 +405,10 @@ sources:
     name: APS Physics（PRL 精選）
     category: science
     kind: rss
-    url: https://physics.aps.org/feeds/rss/recent.xml
+    url: https://feeds.aps.org/rss/recent/physics.xml
     home_url: https://physics.aps.org/
     lang: en
-    note: 網址不確定
+    note: physics.aps.org 那個網址現在回 403，改走 feeds.aps.org
 
   - key: nature
     name: Nature
@@ -507,22 +487,6 @@ sources:
     url: https://www.eurogamer.net/feed
     home_url: https://www.eurogamer.net/
     lang: en
-
-  - key: r_gamedev
-    name: r/gamedev
-    category: gaming
-    kind: reddit
-    url: gamedev
-    lang: en
-    full_text: false
-
-  - key: r_indiedev
-    name: r/IndieDev
-    category: gaming
-    kind: reddit
-    url: IndieDev
-    lang: en
-    full_text: false
 
   - key: crazygames_manual
     name: CrazyGames 熱門榜（無公開 API）
