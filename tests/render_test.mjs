@@ -81,6 +81,33 @@ ok('點開沒有把未讀數減掉', d.querySelector('#c-unread').textContent ==
    `(前 ${before} 後 ${d.querySelector('#c-unread').textContent})`);
 ok('已讀鈕顯示「標記為讀過」', d.querySelector('#read-btn').textContent.includes('標記為讀過'));
 
+// ---- 視圖生命週期：離開文章時，中間與右側必須一起收乾淨 ----
+// 這裡驗的是曾經的 bug：closeReader() 只翻中間那一欄，
+// 檢視器留在上一篇，state.article 也沒清掉。
+d.querySelector('#note-input').value = '這是還沒存的草稿';
+
+d.querySelector('#back-btn').dispatchEvent(new window.MouseEvent('click', {bubbles:true}));
+await new Promise(r => setTimeout(r, 400));
+ok('回清單：中間切回清單視圖', d.querySelector('#view-list').hidden === false);
+ok('回清單：閱讀視圖收起來', d.querySelector('#view-reader').hidden === true);
+ok('回清單：檢視器回到空狀態', d.querySelector('#inspector-detail').hidden === true
+   && d.querySelector('#inspector-empty').hidden === false);
+ok('回清單：沒存的筆記草稿被清掉', d.querySelector('#note-input').value === '');
+ok('回清單：清單沒有殘留選取列', d.querySelectorAll('.entry.is-active').length === 0);
+
+// 換分類時同樣要離開文章（以前這條會壞：中間回清單，右側停在上一篇）
+d.querySelector('.entry').dispatchEvent(new window.MouseEvent('click', {bubbles:true}));
+await new Promise(r => setTimeout(r, 900));
+ok('再次點開：檢視器有內容', d.querySelector('#inspector-detail').hidden === false);
+
+d.querySelectorAll('.tab')[1].dispatchEvent(new window.MouseEvent('click', {bubbles:true}));
+await new Promise(r => setTimeout(r, 900));
+ok('換分類：中間切回清單', d.querySelector('#view-list').hidden === false
+   && d.querySelector('#view-reader').hidden === true);
+ok('換分類：檢視器也一起清空', d.querySelector('#inspector-detail').hidden === true,
+   '(檢視器停在上一篇 = 舊 bug 復發)');
+ok('換分類：簡報面板收起來', d.querySelector('#digest').hidden === true);
+
 console.log(fails.length ? `\n\x1b[31m${fails.length} 項失敗\x1b[0m\n` : '\n\x1b[32m前端渲染全部正確。\x1b[0m\n');
 process.exit(fails.length ? 1 : 0);
 

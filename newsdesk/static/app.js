@@ -24,6 +24,12 @@ const state = {
   article: null,
   boot: null,
   polling: null,
+  // 中間檯面現在是哪個視圖：'list' | 'reader'
+  view: 'list',
+  // 每次開文章 +1。非同步回來時對不上就代表使用者已經離開了，別再畫。
+  openToken: 0,
+  // 進閱讀視圖前的清單捲動位置，回來時還原
+  listScroll: 0,
 };
 
 /* ---------------------------------------------------------------- API --- */
@@ -291,18 +297,34 @@ function blankState() {
 /* -------------------------------------------------------------- 閱讀 --- */
 
 async function openArticle(id) {
+  const token = ++state.openToken;
+
   state.activeId = id;
   renderList();
 
-  const article = await api(`/api/articles/${id}`);
+  let article;
+  try {
+    article = await api(`/api/articles/${id}`);
+  } catch (e) {
+    if (token !== state.openToken) return;
+    state.activeId = null;
+    renderList();
+    toast(`打不開這篇：${e.message}`);
+    return;
+  }
+
+  // 等回應這段期間，使用者可能已經按了返回、換了分類、或點了別篇。
+  // 那些動作都會推進 openToken，這裡就什麼都不要做，
+  // 免得舊的回應把新的畫面蓋掉（以前會出現「清單顯示 B、內文卻是 A」）。
+  if (token !== state.openToken) return;
+
   state.article = article;
 
   // 只記錄「點開過」。已讀狀態一律等你自己按。
   article.open_count = (article.open_count || 0) + 1;
   api(`/api/articles/${id}/open`, { method: 'POST' }).catch(() => {});
 
-  $('#view-list').hidden = true;
-  $('#view-reader').hidden = false;
+  setView('reader');
   $('.sheet').scrollTop = 0;
 
   $('#reader-source').textContent = article.source_name;
@@ -357,9 +379,37 @@ function sanitize(html) {
   return doc.body.innerHTML;
 }
 
-function closeReader() {
-  $('#view-reader').hidden = true;
-  $('#view-list').hidden = false;
+/* ---------------------------------------------------------- 視圖切換 --- */
+/* 畫面上有兩個各自獨立的視圖：
+     中間檯面   #view-list  ↔ #view-reader
+     右側檢視器 #inspector-empty ↔ #inspector-detail
+   以前是各處手動翻 hidden，離開文章時只翻了中間那一半，
+   檢視器就一直停在上一篇（連帶 state.article 也沒清，
+   之後寫的筆記會存到那篇已經離開的文章上）。
+   從這裡開始，所有切換只走下面三個函式，別再直接動 hidden。 */
+
+/** 只切中間那一欄。進閱讀時記住清單捲到哪。 */
+function setView(view) {
+  if (view === 'reader' && state.view !== 'reader') {
+    state.listScroll = $('.sheet').scrollTop;
+  }
+  state.view = view;
+  $('#view-list').hidden = view !== 'list';
+  $('#view-reader').hidden = view !== 'reader';
+}
+
+/** 離開文章的唯一入口：中間切回清單、右側檢視器清空、選取與草稿一併丟掉。
+ *  restoreScroll=false 用在「換了範圍」的情境（換分類、換來源、搜尋），
+ *  那時候清單內容整個換掉了，還原舊的捲動位置沒有意義。 */
+function closeArticle({ restoreScroll = true } = {}) {
+  state.openToken += 1;          // 讓還在飛的 openArticle 回來時知道自己過期了
+  state.activeId = null;
+  clearInspector();
+  setView('list');
+  renderList();
+  $('.sheet').scrollTop = restoreScroll ? state.listScroll : 0;
+  if (!restoreScroll) state.listScroll = 0;
+  loadRecentNotes().catch(() => {});
 }
 
 /* ------------------------------------------------------------ 檢視器 --- */
@@ -437,9 +487,18 @@ async function loadRecentNotes() {
 }
 
 function clearInspector() {
+  state.article = null;
   $('#inspector-detail').hidden = true;
   $('#inspector-empty').hidden = false;
-  state.article = null;
+
+  // 這些都是「上一篇」的東西。不清掉的話，下一篇按存筆記會存到錯的文章上，
+  // 摘要與標籤也會短暫顯示前一篇的殘影。
+  $('#note-input').value = '';
+  $('#tag-input').value = '';
+  $('#note-list').innerHTML = '';
+  $('#tag-chips').innerHTML = '';
+  $('#insp-summary').hidden = true;
+  $('#insp-summary').textContent = '';
 }
 
 /* -------------------------------------------------------------- 抓取 --- */
@@ -619,56 +678,61 @@ function syncCounts(totals, counts) {
 
 /* ------------------------------------------------------------ 事件 --- */
 
+/** 換分類 / 換狀態 / 換來源 / 換標籤 / 搜尋 —— 這些都是「換一個範圍」。
+ *  共通的善後只有一套：離開目前這篇、收起簡報、清單重載回第一頁。
+ *  以前每個 handler 各寫各的，只呼叫 closeReader() 就換頁，
+ *  結果右側檢視器留在上一篇。現在統一從這裡走。 */
+async function changeScope(mutate) {
+  mutate();
+  closeArticle({ restoreScroll: false });
+  $('#digest').hidden = true;
+  await loadList({ reset: true });
+}
+
 function wire() {
 
   // 分類分頁
-  $$('.tab').forEach((tab) => tab.addEventListener('click', async () => {
+  $$('.tab').forEach((tab) => tab.addEventListener('click', () => changeScope(() => {
     $$('.tab').forEach((t) => { t.classList.remove('is-on'); t.setAttribute('aria-selected', 'false'); });
     tab.classList.add('is-on');
     tab.setAttribute('aria-selected', 'true');
     state.category = tab.dataset.category;
     state.categoryLabel = tab.firstChild.textContent.trim();
     state.source = null;
-    closeReader();
     if (state.boot) renderSources(state.boot.sources);
-    await loadList({ reset: true });
-  }));
+  })));
 
   // 狀態篩選
-  $$('.filter').forEach((btn) => btn.addEventListener('click', async () => {
+  $$('.filter').forEach((btn) => btn.addEventListener('click', () => changeScope(() => {
     $$('.filter').forEach((b) => b.classList.remove('is-on'));
     btn.classList.add('is-on');
     state.status = btn.dataset.status;
-    closeReader();
-    await loadList({ reset: true });
-  }));
+  })));
 
   // 來源
-  $('#source-list').addEventListener('click', async (e) => {
+  $('#source-list').addEventListener('click', (e) => {
     const row = e.target.closest('[data-source]');
     if (!row) return;
-    state.source = state.source === row.dataset.source ? null : row.dataset.source;
-    if (state.boot) renderSources(state.boot.sources);
-    closeReader();
-    await loadList({ reset: true });
+    changeScope(() => {
+      state.source = state.source === row.dataset.source ? null : row.dataset.source;
+      if (state.boot) renderSources(state.boot.sources);
+    });
   });
 
   // 標籤
-  $('#tag-list').addEventListener('click', async (e) => {
+  $('#tag-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-tag]');
     if (!btn) return;
-    state.tag = state.tag === btn.dataset.tag ? null : btn.dataset.tag;
-    if (state.boot) renderTags(state.boot.tags);
-    closeReader();
-    await loadList({ reset: true });
+    changeScope(() => {
+      state.tag = state.tag === btn.dataset.tag ? null : btn.dataset.tag;
+      if (state.boot) renderTags(state.boot.tags);
+    });
   });
 
   // 搜尋
-  $('#search-form').addEventListener('submit', async (e) => {
+  $('#search-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    state.query = $('#search-input').value.trim();
-    closeReader();
-    await loadList({ reset: true });
+    changeScope(() => { state.query = $('#search-input').value.trim(); });
   });
 
   // 清單：點開 vs 打勾
@@ -697,13 +761,7 @@ function wire() {
     await loadList();
   });
 
-  $('#back-btn').addEventListener('click', () => {
-    closeReader();
-    state.activeId = null;
-    renderList();
-    clearInspector();
-    loadRecentNotes();
-  });
+  $('#back-btn').addEventListener('click', () => closeArticle());
 
   // 這頁全部標為讀過
   $('#mark-page-btn').addEventListener('click', async () => {
@@ -802,10 +860,13 @@ function wire() {
 
   // 鍵盤：Esc 回清單、/ 跳到搜尋
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('#view-reader').hidden) {
-      $('#back-btn').click();
+    const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (e.key === 'Escape') {
+      // 正在打字時 Esc 只離開輸入框，不要把整篇文章關掉、把草稿弄丟
+      if (typing) { document.activeElement.blur(); return; }
+      if (state.view === 'reader') closeArticle();
     }
-    if (e.key === '/' && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+    if (e.key === '/' && !typing) {
       e.preventDefault();
       $('#search-input').focus();
     }
