@@ -219,6 +219,22 @@ a { color: inherit; }
 .source-row.is-broken { color: var(--oxblood); }
 .source-row.is-broken::before { content: "⚠ "; font-size: 10px; }
 
+/* 書籤：沒有 feed 的來源。看起來就該像連結，不像一個會有未讀數的來源。 */
+.source-row.is-bookmark {
+  color: var(--ink-3);
+  text-decoration: none;
+}
+.source-row.is-bookmark::after { content: "↗"; font-size: 10px; flex-shrink: 0; }
+.source-row.is-bookmark:hover { color: var(--pine); }
+
+.source-note {
+  margin: 12px 0 4px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
 .tag-cloud {
   display: flex;
   flex-wrap: wrap;

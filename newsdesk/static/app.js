@@ -144,13 +144,27 @@ function renderSources(sources) {
     return;
   }
 
-  box.innerHTML = visible.map((s) => {
+  // kind: manual 的來源沒有公開 feed，程式不會去抓，未讀數永遠是 0。
+  // 混在一般來源裡看起來像壞掉，所以拉到最下面另立一區，點了直接開網站。
+  const feeds = visible.filter((s) => s.kind !== 'manual');
+  const marks = visible.filter((s) => s.kind === 'manual');
+
+  const row = (s) => {
     const broken = s.last_error ? ' is-broken' : '';
     const on = state.source === s.key ? ' is-on' : '';
     const title = s.last_error ? `上次抓取失敗：${s.last_error}` : (s.note || s.name);
     return `<button class="source-row${broken}${on}" data-source="${esc(s.key)}"
               title="${esc(title)}"><span>${esc(s.name)}</span><em>${s.unread || ''}</em></button>`;
-  }).join('');
+  };
+
+  const bookmark = (s) => `<a class="source-row is-bookmark"
+      href="${esc(s.home_url || s.url)}" target="_blank" rel="noopener"
+      title="${esc(s.note || '沒有公開 feed，點了開原站')}"><span>${esc(s.name)}</span></a>`;
+
+  box.innerHTML = feeds.map(row).join('')
+    + (marks.length
+        ? `<p class="source-note">以下沒有公開 feed，點了直接開網站</p>${marks.map(bookmark).join('')}`
+        : '');
 }
 
 function renderTags(tags) {
