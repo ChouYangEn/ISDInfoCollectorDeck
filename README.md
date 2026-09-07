@@ -10,16 +10,33 @@
 
 ## 60 秒上手
 
+### Windows
+
+```powershell
+.\scripts\setup.ps1        # 建 .venv、裝套件、初始化資料庫。只要跑這一次。
+.\start.cmd                # 開起來（也可以直接在檔案總管裡雙擊）
+```
+
+如果 PowerShell 說「因為這個系統上已停用指令碼執行」，用這行繞過（只影響這次）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+```
+
+### macOS / Linux
+
 ```bash
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+python run.py
+```
 
-# 先看看介面長什麼樣（塞示範資料，不連網）
-python -m newsdesk.cli demo
-python run.py            # 瀏覽器會自動打開 http://127.0.0.1:5111
+### 兩邊都一樣
 
-# 看完清掉示範資料，換真的
+```bash
+python -m newsdesk.cli demo      # 塞示範資料，先看介面長什麼樣（不連網）
 python -m newsdesk.cli demo --clear
-python -m newsdesk.cli doctor    # 先確認哪些來源還活著（重要，見下面）
+python -m newsdesk.cli doctor    # 確認哪些來源還活著（重要，見下面）
 python run.py                    # 然後按左下角「抓取新資料」
 ```
 
@@ -48,7 +65,7 @@ python run.py                    # 然後按左下角「抓取新資料」
 
 ```bash
 cd newsdesk
-git log --oneline        # 應該看到 5 個 commit
+git log --oneline        # 看得到完整的 commit 歷史
 git status               # 應該是乾淨的（nothing to commit）
 ```
 
@@ -114,9 +131,9 @@ python -m newsdesk.cli export    # 全部倒成 JSON
 
 ## 來源設定
 
-**重要：RSS 網址會改、會停。** 我在 `config/sources.default.yaml` 裡放了 62 個
-來源（8 個分類），但我沒辦法保證每一條在你跑的當下都活著 —— 有些網站早就
-把 RSS 收掉了，有些搬了位置。所以第一件事是：
+**重要：RSS 網址會改、會停。** `config/sources.default.yaml` 裡有 56 個來源
+（8 個分類，其中 9 個是沒有 feed 的書籤）。這份清單已經逐條實測過一次，
+但網址隨時可能再變。所以第一件事是：
 
 ```bash
 python -m newsdesk.cli doctor
@@ -126,7 +143,20 @@ python -m newsdesk.cli doctor
 
 1. 去那個網站首頁找找新的 RSS 網址（通常在頁尾，或試 `/feed`、`/rss`、`/rss.xml`）
 2. 填回設定檔
-3. 真的找不到 → 設 `enabled: false`，或改成 `kind: manual` 當書籤留著
+3. 真的找不到 → 改成 `kind: manual` 當書籤留著（左欄會列在最下面，點了直接開原站）
+
+> **`ok — 0 筆` 不等於壞掉。** arXiv 週末不出刊、低產量的部落格好幾週沒新文章，
+> 都會回一份合法但空的 feed。真正要修的是標紅的那些。
+
+### 最快的加法：貼網址給 Claude Code
+
+```
+https://www.economist.com/  @docs/fast_prompt/add_source.md
+```
+
+[`docs/fast_prompt/add_source.md`](docs/fast_prompt/add_source.md) 是一份完整的
+作業程序：找 feed 網址 → 實際連線驗證 → 判斷新鮮度 → 決定分類與 full_text →
+寫進設定檔 → 實跑一輪確認。一次貼好幾個網址也可以。
 
 要自己改設定，先複製一份（程式優先讀 `sources.yaml`，沒有才讀 `.default.yaml`）：
 
@@ -230,17 +260,33 @@ python run.py
 
 但你說「不一定每天看」，所以更可靠的做法是讓它在背景固定跑，不用開瀏覽器：
 
+**Windows（工作排程器）**
+
+```powershell
+.\scripts\schedule.ps1                    # 每天 07:00 與 19:00 各抓一次
+.\scripts\schedule.ps1 -At 08:30,21:00    # 自己指定時間，逗號分隔
+.\scripts\schedule.ps1 -Action status     # 看排程現在長怎樣、上次跑得如何
+.\scripts\schedule.ps1 -Action remove     # 取消
+```
+
+不需要系統管理員權限。已經開了 `StartWhenAvailable`，所以**電腦關機或休眠
+而錯過的時段，開機後會自動補跑** —— 筆電特別需要這個。抓取記錄在
+`data\fetch.log`。
+
+想手動抓一輪：
+
+```powershell
+.\scripts\fetch.ps1                       # 印在畫面上，同時寫 log
+.\scripts\fetch.ps1 -Source technews,cnyes # 只抓指定來源（逗號分隔）
+```
+
 **macOS / Linux（cron）**
 
 ```bash
 crontab -e
 # 每天早上 7:00 和晚上 7:00 各抓一次
-0 7,19 * * * cd /你的路徑/newsdesk && /usr/bin/python3 -m newsdesk.cli fetch >> data/fetch.log 2>&1
+0 7,19 * * * cd /你的路徑/newsdesk && .venv/bin/python -m newsdesk.cli fetch >> data/fetch.log 2>&1
 ```
-
-**Windows（工作排程器）**
-
-新增工作 → 動作：`python.exe`，引數：`-m newsdesk.cli fetch`，起始位置：專案資料夾。
 
 這樣不管你幾天沒看，東西都在，回來的時候「你上次來是 N 天前」那句話會告訴你
 累積了多少。
@@ -249,10 +295,23 @@ crontab -e
 
 ## 環境變數
 
-複製 `.env.example` 成 `.env` 填寫。程式不會自動讀（不想多裝套件），請用：
+複製 `.env.example` 成 `.env` 填寫，**程式啟動時會自己讀**，不用 export，
+也不用設系統環境變數。
 
+```powershell
+Copy-Item .env.example .env      # PowerShell
+```
 ```bash
-set -a && . ./.env && set +a && python run.py
+cp .env.example .env             # bash
+```
+
+已存在的環境變數優先，所以臨時想換一個值可以直接覆蓋：
+
+```powershell
+$env:NEWSDESK_PORT = "5222"; python run.py      # PowerShell
+```
+```bash
+NEWSDESK_PORT=5222 python run.py                # bash
 ```
 
 | 變數 | 預設 | 說明 |
@@ -297,20 +356,33 @@ python -m newsdesk.cli reindex           # 重建全文搜尋索引
 
 ```
 newsdesk/
+├── start.cmd                 Windows 雙擊啟動器
 ├── run.py                    啟動入口
 ├── requirements.txt
+├── .gitattributes            釘住換行：.ps1/.cmd 用 CRLF、.sh 用 LF
 ├── config/
-│   ├── sources.default.yaml  出廠來源清單（62 個，8 分類）
+│   ├── sources.default.yaml  出廠來源清單（56 個，8 分類）
 │   └── sources.yaml          你自己的版本（複製上面那份來改）
+├── docs/
+│   ├── fast_prompt/
+│   │   └── add_source.md     貼網址 + @ 這份，就能接入新來源
+│   └── reading_method.md     怎麼用這套東西讀，而不只是囤積
+├── scripts/                  Windows 用（PowerShell）
+│   ├── setup.ps1             建 .venv、裝套件、初始化
+│   ├── start.ps1             啟動
+│   ├── fetch.ps1             抓一輪並寫 log（排程器叫這支）
+│   ├── schedule.ps1          註冊／查詢／取消工作排程器的定時工作
+│   └── _common.ps1           共用：找 Python、讀 .env、參數處理
 ├── newsdesk/
-│   ├── config.py             所有路徑與環境變數集中在這
+│   ├── config.py             所有路徑與環境變數集中在這（含 .env 讀取）
+│   ├── console.py            終端機相容層（UTF-8 輸出、Windows ANSI）
 │   ├── db.py                 SQLite schema + FTS5 全文索引
 │   ├── sources.py            YAML 載入、驗證、同步進 DB
 │   ├── http.py               限速、robots.txt、誠實 User-Agent
 │   ├── fetchers/
 │   │   ├── base.py           共用結構、時間正規化
 │   │   ├── rss.py            RSS/Atom（含條件式請求）
-│   │   ├── reddit.py         公開 JSON 端點
+│   │   ├── reddit.py         公開 Atom feed（JSON 端點已被 Reddit 鎖掉）
 │   │   └── hackernews.py     Algolia 官方搜尋 API
 │   ├── extract.py            trafilatura 正文萃取與封存
 │   ├── store.py              文章／筆記／標籤讀寫
@@ -324,7 +396,7 @@ newsdesk/
 │   └── static/{app.css,app.js}
 ├── tests/
 │   ├── test_smoke.py         61 項後端測試（不連網）
-│   └── render_test.mjs       28 項前端渲染測試（jsdom）
+│   └── render_test.mjs       36 項前端渲染測試（jsdom）
 └── data/                     ← 你的資料，不進版控
 ```
 
@@ -336,8 +408,18 @@ newsdesk/
 python -m tests.test_smoke     # 61 項，不連網，用假 feed 走完整條路徑
 
 # 前端（要另開終端機跑 python run.py）
-npm install jsdom && node tests/render_test.mjs   # 28 項
+npm install jsdom && node tests/render_test.mjs   # 36 項
 ```
+
+Windows 上用 venv 的 Python：
+
+```powershell
+.venv\Scripts\python.exe -m tests.test_smoke
+```
+
+> 這兩支測試都會印 ✓／✗。繁體中文版 Windows 的主控台是 cp950，印不出這些
+> 字元 —— `newsdesk/console.py` 會先把輸出轉成 UTF-8，不然程式會直接
+> 丟 UnicodeEncodeError 中斷。
 
 ---
 
@@ -351,6 +433,8 @@ npm install jsdom && node tests/render_test.mjs   # 28 項
 | FTS5 用「一般」表而非 contentless | contentless 表不支援 DELETE，舊版 SQLite 會直接報錯。多佔一點空間換可靠。 |
 | 全文存進 DB 而不是散檔案 | 備份、搜尋、匯出都只需要處理一個檔案。 |
 | 抓取分兩階段 | 掃 feed 快、抓全文慢。中斷了下次從 `pending` 接著做，不用重頭來。 |
+| 自己解析 .env 而不裝 python-dotenv | 格式就 20 行程式碼的事。Windows 沒有 `set -a` 的等價寫法，讓程式自己讀最省事。 |
+| PowerShell 而不是 .sh | 這台機器是 Windows，沒有 cron 也沒有內建 bash。原本的 `fetch.sh` 連跑都跑不起來。 |
 
 ---
 
