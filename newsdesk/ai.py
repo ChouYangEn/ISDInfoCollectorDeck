@@ -3,19 +3,17 @@
 1. digest()    「我這幾天沒看，到底發生了什麼」——把未讀的東西整理成一段話。
 2. summarize() 單篇文章的重點摘要，存回資料庫，之後不用重算。
 
-沒設 ANTHROPIC_API_KEY 一樣可以用整個系統，只是這兩個功能會回一個
-明確的「沒鑰匙」訊息，而不是靜靜壞掉。
+呼叫方式是透過官方 Claude Code CLI（newsdesk/vendor/claude_subscription.py，
+vendor 自 ClaudeLogin 專案），預設用「訂閱額度」而非另外申請、按量計費的
+API key —— 見 config.AI_AUTH。本機沒裝 Claude Code、或明確設
+NEWSDESK_AI_AUTH=off 時，這兩個功能會回一個明確的「用不了」訊息，
+而不是靜靜壞掉。
 """
 
 from __future__ import annotations
 
-import json
-
-import requests
-
 from . import config, db
-
-API_URL = "https://api.anthropic.com/v1/messages"
+from .vendor import claude_subscription as cs
 
 
 class AIUnavailable(RuntimeError):
@@ -23,54 +21,47 @@ class AIUnavailable(RuntimeError):
 
 
 def available() -> bool:
-    return bool(config.ANTHROPIC_API_KEY)
+    if not config.AI_ENABLED:
+        return False
+    try:
+        cs.find_claude_binary()
+    except cs.ClaudeNotFoundError:
+        return False
+    return True
 
 
-def _call(prompt: str, *, max_tokens: int = 1500, system: str | None = None) -> str:
+def _call(prompt: str, *, system: str | None = None, max_budget_usd: float | None = None) -> str:
     if not available():
+        if config.AI_ENABLED:
+            raise AIUnavailable(
+                "找不到官方 Claude Code 執行檔。先安裝並登入："
+                "irm https://claude.ai/install.ps1 | iex，再執行 `claude` 登入。"
+            )
         raise AIUnavailable(
-            "沒有設定 ANTHROPIC_API_KEY。設好環境變數再重開程式就會有這段。"
+            "AI 功能已關閉（NEWSDESK_AI_AUTH=off）。要開啟就設成 subscription"
+            "（用 Claude Code 訂閱）或 apikey（用 ANTHROPIC_API_KEY 按量計費），再重開程式。"
         )
 
-    body = {
+    kwargs: dict = {
         "model": config.AI_MODEL,
-        "max_tokens": max_tokens,
-        "messages": [{"role": "user", "content": prompt}],
+        "auth": config.AI_AUTH,
+        "max_budget_usd": max_budget_usd if max_budget_usd is not None else config.AI_MAX_BUDGET_USD,
     }
     if system:
-        body["system"] = system
+        kwargs["system"] = system
 
     try:
-        resp = requests.post(
-            API_URL,
-            headers={
-                "x-api-key": config.ANTHROPIC_API_KEY,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
-            json=body,
-            timeout=120,
-        )
-    except requests.RequestException as e:
-        raise AIUnavailable(f"連不上 Anthropic API：{e}") from e
+        result = cs.ask(prompt, **kwargs)
+    except cs.ClaudeNotFoundError as e:
+        raise AIUnavailable(f"找不到官方 Claude Code 執行檔：{e}") from e
+    except cs.ClaudeAuthError as e:
+        raise AIUnavailable(f"Claude 認證失敗，請重新登入 Claude Code，或檢查 ANTHROPIC_API_KEY：{e}") from e
+    except cs.ClaudeError as e:
+        raise AIUnavailable(f"呼叫 Claude 失敗：{e}") from e
 
-    if resp.status_code == 401:
-        raise AIUnavailable("API key 被拒絕（401）。檢查 ANTHROPIC_API_KEY 是不是貼錯或過期。")
-    if resp.status_code == 429:
-        raise AIUnavailable("被限流（429）。等一下再試。")
-    if resp.status_code >= 400:
-        detail = ""
-        try:
-            detail = resp.json().get("error", {}).get("message", "")
-        except json.JSONDecodeError:
-            detail = resp.text[:200]
-        raise AIUnavailable(f"API 回 {resp.status_code}：{detail}")
-
-    blocks = resp.json().get("content", [])
-    text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
-    if not text.strip():
-        raise AIUnavailable("API 回了空的內容")
-    return text.strip()
+    if not result.text.strip():
+        raise AIUnavailable("Claude 回了空的內容")
+    return result.text.strip()
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +128,7 @@ def build_digest(category: str | None = None, limit: int = 60,
         "編號要用上面給你的那個編號。"
     )
 
-    body = _call(prompt, max_tokens=2000, system=DIGEST_SYSTEM)
+    body = _call(prompt, system=DIGEST_SYSTEM)
 
     record = {
         "ok": True,
@@ -207,7 +198,7 @@ def summarize_article(article_id: int, force: bool = False) -> dict:
         "用繁體中文寫 120 字以內的摘要。只講這篇實際說了什麼，"
         "包含關鍵數字與名字。不要寫「這篇文章討論了…」這種開場，直接講結論。"
     )
-    summary = _call(prompt, max_tokens=500)
+    summary = _call(prompt, max_budget_usd=0.15)
 
     with db.tx() as conn2:
         conn2.execute(
@@ -260,5 +251,5 @@ def synthesize(question: str, *, limit: int = 40) -> dict:
         "用繁體中文回答。引用時標上 #編號。"
         "如果材料不足以回答，直接說哪裡不足、還缺什麼樣的資料，不要硬湊。"
     )
-    body = _call(prompt, max_tokens=2500, system=DIGEST_SYSTEM)
+    body = _call(prompt, system=DIGEST_SYSTEM)
     return {"ok": True, "body": body, "source_count": len(rows), "model": config.AI_MODEL}

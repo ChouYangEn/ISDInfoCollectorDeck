@@ -12,8 +12,16 @@ import sys
 import webbrowser
 from threading import Timer
 
-from newsdesk import config, console, scheduler
+from newsdesk import ai, config, console, scheduler
 from newsdesk.web import create_app
+
+
+def _ai_status() -> str:
+    if ai.available():
+        return f"開啟（{config.AI_AUTH}／{config.AI_MODEL}）"
+    if config.AI_ENABLED:
+        return "關閉（找不到官方 Claude Code，見 README「AI 功能」）"
+    return "關閉（NEWSDESK_AI_AUTH=off）"
 
 
 def main() -> int:
@@ -28,7 +36,7 @@ def main() -> int:
     print(f"  → {url}")
     print()
     print(f"  資料存在：{config.DB_PATH}")
-    print(f"  AI 摘要：{'開啟（' + config.AI_MODEL + '）' if config.AI_ENABLED else '關閉（沒設 ANTHROPIC_API_KEY）'}")
+    print(f"  AI 摘要：{_ai_status()}")
     print("  結束請按 Ctrl+C")
     print()
 

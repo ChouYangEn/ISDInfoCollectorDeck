@@ -17,6 +17,9 @@ TMP = tempfile.mkdtemp(prefix="newsdesk-test-")
 os.environ["NEWSDESK_DATA_DIR"] = TMP
 os.environ["NEWSDESK_AUTO_FETCH_MINUTES"] = "0"
 os.environ.pop("ANTHROPIC_API_KEY", None)
+# 明確關掉 AI，不管跑測試的這台機器有沒有裝、登入官方 Claude Code —— 冒煙測試
+# 不連外網、不花錢，AI 呼叫一律經過子程序打 Claude Code，絕對不能在測試裡發生。
+os.environ["NEWSDESK_AI_AUTH"] = "off"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -199,7 +202,7 @@ def main() -> int:
     check("bootstrap 200", r.status_code == 200)
     boot = r.get_json()
     check("bootstrap 有分類與來源", len(boot["categories"]) == 8 and len(boot["sources"]) > 30)
-    check("沒有 API key 時 ai_enabled=false", boot["ai_enabled"] is False)
+    check("AI 關閉時 ai_enabled=false", boot["ai_enabled"] is False)
 
     check("文章列表", client.get("/api/articles?status=all").get_json()["total"] == 3)
     check("單篇文章", client.get(f"/api/articles/{id1}").status_code == 200)
@@ -221,8 +224,8 @@ def main() -> int:
     check("抓取狀態 API", client.get("/api/fetch/status").get_json()["running"] is False)
 
     r = client.post("/api/digest", json={})
-    check("沒 API key 時簡報回 503 並說明原因",
-          r.status_code == 503 and "ANTHROPIC_API_KEY" in r.get_json()["reason"])
+    check("AI 關閉時簡報回 503 並說明原因",
+          r.status_code == 503 and "NEWSDESK_AI_AUTH" in r.get_json()["reason"])
 
     check("靜態 CSS 有出", client.get("/static/app.css").status_code == 200)
     check("靜態 JS 有出", client.get("/static/app.js").status_code == 200)

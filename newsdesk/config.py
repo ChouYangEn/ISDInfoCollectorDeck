@@ -61,9 +61,17 @@ HOST = os.environ.get("NEWSDESK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("NEWSDESK_PORT", "5111"))
 
 # --- AI ---
+# 透過官方 Claude Code CLI 呼叫 Claude（newsdesk/vendor/claude_subscription.py），
+# 預設走「訂閱額度」而不是另外申請、按量計費的 API key：
+#   subscription（預設）：用 Claude Code 的登入方式（訂閱 OAuth 或 setup-token）
+#   apikey ：改用 ANTHROPIC_API_KEY 按量計費（仍需要本機裝好官方 Claude Code）
+#   auto   ：完全照 Claude Code 既有設定，不覆寫任何憑證環境變數
+#   off（或空字串）：整個關掉 AI 功能，不管本機有沒有裝 Claude Code
+AI_AUTH = os.environ.get("NEWSDESK_AI_AUTH", "subscription").strip().lower()
+AI_ENABLED = AI_AUTH not in ("", "off", "false", "0")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 AI_MODEL = os.environ.get("NEWSDESK_AI_MODEL", "claude-sonnet-4-6").strip()
-AI_ENABLED = bool(ANTHROPIC_API_KEY)
+AI_MAX_BUDGET_USD = float(os.environ.get("NEWSDESK_AI_MAX_BUDGET_USD", "0.50"))
 
 # --- 抓取行為 ---
 AUTO_FETCH_MINUTES = int(os.environ.get("NEWSDESK_AUTO_FETCH_MINUTES", "60"))
