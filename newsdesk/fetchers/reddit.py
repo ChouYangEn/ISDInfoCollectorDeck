@@ -14,9 +14,15 @@
 限流：
     未登入的 Reddit 是以 IP 計算的，而且很兇 —— 實測即使兩次請求隔 12 秒
     還是可能吃 429。所以這裡不吃 http.throttle 的通用間隔，自己用一把鎖把
-    所有 Reddit 請求排成一列，彼此至少隔 MIN_GAP 秒，並且 429 時退避重試
+    所有 Reddit 請求排成一列，彼此至少隔 MIN_GAP 秒，並且限流時退避重試
     一次。這也是為什麼 sources 設定裡的 subreddit 不要放太多 —— 每多一個，
     整輪抓取就多等十幾秒，而且更容易全部被擋。
+
+    額度用完不一定回 429：實測額度歸零後 Reddit 會回 403（回應仍帶
+    `x-ratelimit-remaining: 0.0`），不是真的說這個版是私人版或被封鎖。
+    所以判斷限流時兩種狀態碼都要認，見 `_is_ratelimited`——不然這種
+    暫時性的額度問題會被誤判成永久性的「版被封鎖」，在介面上留一個
+    看起來像壞掉、但其實下一輪就會自己好的紅色警告。
 """
 
 from __future__ import annotations
@@ -46,6 +52,26 @@ _last_hit = 0.0
 _LINK_RE = re.compile(r'<a\s+href="([^"]+)"[^>]*>\s*\[link\]\s*</a>', re.I)
 
 
+def _is_ratelimited(resp) -> bool:
+    """判斷這次回應是不是「額度用完」，而不是真的 404／403。
+
+    Reddit 額度歸零時不保證回 429 —— 實測也會回 403，但頭裡仍帶著
+    `x-ratelimit-remaining: 0.0`。只看狀態碼會把這種暫時性的限流
+    誤判成「版被封鎖」。
+    """
+    if resp.status_code == 429:
+        return True
+    if resp.status_code != 403:
+        return False
+    remaining = resp.headers.get("x-ratelimit-remaining")
+    if remaining is None:
+        return False
+    try:
+        return float(remaining) <= 0
+    except ValueError:
+        return False
+
+
 def fetch(source: Source, limit: int = 25) -> FetchResult:
     subreddit = _subreddit_name(source.url)
     if not subreddit:
@@ -60,16 +86,17 @@ def fetch(source: Source, limit: int = 25) -> FetchResult:
             resp = _paced_get(url)
         except Exception as e:
             return FetchResult(ok=False, error=f"連不上：{type(e).__name__}: {e}")
-        if resp.status_code != 429:
+        if not _is_ratelimited(resp):
             break
         if attempt == 1:
             time.sleep(BACKOFF)
 
-    if resp.status_code == 429:
+    if _is_ratelimited(resp):
         return FetchResult(
             ok=False,
-            error=f"Reddit 限流（429），退避 {BACKOFF:.0f} 秒重試後還是被擋。"
-                  f"來源沒壞，下一輪就好。subreddit 設太多會讓這個更常發生。",
+            error=f"Reddit 限流（HTTP {resp.status_code}，額度用完），"
+                  f"退避 {BACKOFF:.0f} 秒重試後還是被擋。來源沒壞，下一輪就好。"
+                  f"subreddit 設太多、或跟其他工具共用同一個 IP，會讓這個更常發生。",
         )
     if resp.status_code == 404:
         return FetchResult(ok=False, error=f"找不到 r/{subreddit}，名稱拼錯或版被關了")
