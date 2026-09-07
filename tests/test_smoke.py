@@ -20,7 +20,10 @@ os.environ.pop("ANTHROPIC_API_KEY", None)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from newsdesk import db, sources, store  # noqa: E402
+from newsdesk import console, db, sources, store  # noqa: E402
+
+# 繁體中文版 Windows 的 cp950 主控台印不出 ✓／✗，不先轉 UTF-8 會中斷測試
+console.setup()
 from newsdesk.fetchers import rss  # noqa: E402
 from newsdesk.fetchers.base import RawItem, is_too_old, to_utc_iso  # noqa: E402
 
@@ -31,10 +34,10 @@ def check(label: str, condition: bool, detail: str = "") -> None:
     global PASS, FAIL
     if condition:
         PASS += 1
-        print(f"  \033[32m✓\033[0m {label}")
+        print(f"  {console.GREEN}✓{console.OFF} {label}")
     else:
         FAIL += 1
-        print(f"  \033[31m✗\033[0m {label} {detail}")
+        print(f"  {console.RED}✗{console.OFF} {label} {detail}")
 
 
 SAMPLE_RSS = """<?xml version="1.0" encoding="UTF-8"?>
@@ -58,7 +61,7 @@ SAMPLE_RSS = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def main() -> int:
-    print("\n\033[1m情報桌冒煙測試\033[0m")
+    print(f"\n{console.BOLD}情報桌冒煙測試{console.OFF}")
     print(f"暫時資料庫：{TMP}\n")
 
     # ---------------------------------------------------------- 資料庫 ---
@@ -229,9 +232,9 @@ def main() -> int:
     check("重建索引", db.rebuild_fts() == 3)
     check("重建後還搜得到", store.list_articles(query="CoWoS")["total"] == 1)
 
-    print(f"\n\033[1m{PASS} 通過，{FAIL} 失敗\033[0m")
+    print(f"\n{console.BOLD}{PASS} 通過，{FAIL} 失敗{console.OFF}")
     if FAIL == 0:
-        print("\033[32m整條路徑都通。\033[0m\n")
+        print(f"{console.GREEN}整條路徑都通。{console.OFF}\n")
     return 1 if FAIL else 0
 
 

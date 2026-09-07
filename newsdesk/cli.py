@@ -16,13 +16,15 @@ import json
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import ai, config, db, demo, fetchers, pipeline, sources
+from . import ai, config, console, db, demo, fetchers, pipeline, sources
 
-GREEN = "\033[32m"
-RED = "\033[31m"
-DIM = "\033[2m"
-YELLOW = "\033[33m"
-OFF = "\033[0m"
+# 先把終端機調成能安全輸出 UTF-8（繁體中文版 Windows 的 cp950 主控台
+# 印到 ✓ 之類的字元會直接丟 UnicodeEncodeError 中斷），再取顏色 ——
+# 環境不支援 ANSI 時 console 會把色碼換成空字串。
+console.setup()
+
+GREEN, RED, YELLOW, DIM, OFF = (
+    console.GREEN, console.RED, console.YELLOW, console.DIM, console.OFF)
 
 
 def _setup() -> None:

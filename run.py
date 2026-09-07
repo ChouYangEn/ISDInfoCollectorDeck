@@ -12,11 +12,12 @@ import sys
 import webbrowser
 from threading import Timer
 
-from newsdesk import config, scheduler
+from newsdesk import config, console, scheduler
 from newsdesk.web import create_app
 
 
 def main() -> int:
+    console.setup()
     app = create_app()
     url = f"http://{config.HOST}:{config.PORT}"
 
