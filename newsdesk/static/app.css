@@ -89,15 +89,20 @@ a { color: inherit; }
 
 /* ============================================================ 左：檢索 === */
 
+/* 側欄是固定高度（100vh）的 flex 欄。
+   會捲動的只有「來源」那一段，其餘四段（標頭、搜尋、狀態、頁尾）不縮不捲。
+   來源清單如果沒有自己的捲動區，項目會溢出格子、直接蓋在抓取鈕上面。 */
 .rail {
   display: flex;
   flex-direction: column;
   gap: 22px;
   padding: 20px 18px;
-  overflow-y: auto;
+  overflow-y: auto;          /* 視窗真的矮到連固定段都放不下時的保險 */
   background: var(--desk-deep);
   border-right: 1px solid var(--rule);
 }
+
+.rail-head, .search, .filters, .rail-foot { flex-shrink: 0; }
 
 .rail-head {
   display: flex;
@@ -161,7 +166,15 @@ a { color: inherit; }
 }
 .filter.is-on em { color: var(--ink-2); }
 
-.rail-block { min-height: 0; }
+.rail-block {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex-shrink: 0;
+}
+
+/* 來源那一段吃掉剩下的高度，清單在自己的框裡捲 */
+#source-block { flex: 1 1 auto; }
 
 .rail-title {
   margin: 0 0 8px;
@@ -173,7 +186,13 @@ a { color: inherit; }
 
 .rail-empty { margin: 0; font-size: 13px; color: var(--ink-3); }
 
-.source-list { display: flex; flex-direction: column; }
+.source-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 90px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 
 .source-row {
   display: flex;
@@ -200,7 +219,14 @@ a { color: inherit; }
 .source-row.is-broken { color: var(--oxblood); }
 .source-row.is-broken::before { content: "⚠ "; font-size: 10px; }
 
-.tag-cloud { display: flex; flex-wrap: wrap; gap: 5px; }
+.tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 132px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 
 .tag-cloud button {
   padding: 2px 8px;
@@ -765,6 +791,9 @@ a { color: inherit; }
   .rail, .inspector { border: none; border-bottom: 1px solid var(--rule); }
   .rail { flex-direction: row; flex-wrap: wrap; align-items: center; overflow: visible; }
   .rail-block, .rail-foot { flex: 1 1 100%; }
+  /* 這裡沒有固定高度可分，改成給清單一個上限，別讓 60 個來源占滿整個螢幕 */
+  #source-block { flex: 1 1 100%; }
+  .source-list { max-height: 40vh; }
   .rail-foot { margin-top: 0; }
   .filters { flex-direction: row; flex-wrap: wrap; }
   .main { height: auto; overflow: visible; padding: 12px; }
