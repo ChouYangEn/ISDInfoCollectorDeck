@@ -1,11 +1,17 @@
 import { JSDOM } from 'jsdom';
 import fs from 'fs';
 
-const html = await (await fetch('http://127.0.0.1:5111/')).text();
-const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://127.0.0.1:5111/',
+// 用 NEWSDESK_URL 指到別的 port，就能跟你平常開著的那個實例並存 —— 這支測試
+// 需要的是 demo 資料（12 篇），跟真實資料庫的數字對不上。
+//   NEWSDESK_DATA_DIR=/tmp/uitest NEWSDESK_PORT=5177 python run.py --no-browser
+//   NEWSDESK_URL=http://127.0.0.1:5177 node tests/render_test.mjs
+const BASE = process.env.NEWSDESK_URL || 'http://127.0.0.1:5111';
+
+const html = await (await fetch(`${BASE}/`)).text();
+const dom = new JSDOM(html, { runScripts: 'outside-only', url: `${BASE}/`,
                               pretendToBeVisual: true });
 const { window } = dom;
-window.fetch = (u, o) => fetch(new URL(u, 'http://127.0.0.1:5111').href, o);
+window.fetch = (u, o) => fetch(new URL(u, BASE).href, o);
 Object.defineProperty(window, "localStorage", { value: { getItem: () => null, setItem: () => {} }, configurable: true });
 window.confirm = () => true;
 window.NEWSDESK = { aiEnabled: false, version: 'test' };
@@ -111,7 +117,7 @@ ok('換分類：簡報面板收起來', d.querySelector('#digest').hidden === tr
 console.log(fails.length ? `\n\x1b[31m${fails.length} 項失敗\x1b[0m\n` : '\n\x1b[32m前端渲染全部正確。\x1b[0m\n');
 process.exit(fails.length ? 1 : 0);
 
-/* 執行方式（需要先另開一個終端機跑 python run.py）：
+/* 執行方式（需要先另開一個終端機跑 python run.py，而且資料庫要是 demo 資料）：
      npm install jsdom
      node tests/render_test.mjs
    這支測試會用 jsdom 把真正的 app.js 跑一遍，驗證清單、閱讀視圖、
