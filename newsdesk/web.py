@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, render_template, request
 
-from . import __version__, ai, config, db, pipeline, sources, store
+from . import __version__, ai, briefs, config, db, pipeline, sources, store
 
 
 def create_app() -> Flask:
@@ -44,8 +44,10 @@ def _register_routes(app: Flask) -> None:
     @app.get("/api/bootstrap")
     def bootstrap():
         by_cat = db.counts_by_category()
+        undigested = briefs.undigested_counts()
         cats = [
-            {**c, **by_cat.get(c["key"], {"total": 0, "unread": 0, "kept": 0})}
+            {**c, **by_cat.get(c["key"], {"total": 0, "unread": 0, "kept": 0}),
+             "undigested": undigested.get(c["key"], 0)}
             for c in config.CATEGORIES
         ]
         last_visit = db.meta_get("last_visit_at")
@@ -72,6 +74,8 @@ def _register_routes(app: Flask) -> None:
             "days_away": _days_since(last_visit),
             "auto_fetch_minutes": config.AUTO_FETCH_MINUTES,
             "fetch_state": pipeline.STATE.snapshot(),
+            "brief_state": briefs.STATE.snapshot(),
+            "undigested_total": sum(undigested.values()),
         })
 
     # -------------------------------------------------------------- 文章 --
@@ -201,6 +205,89 @@ def _register_routes(app: Flask) -> None:
         return jsonify({"sources": [dict(r) for r in rows],
                         "runs": [dict(r) for r in runs],
                         "config_path": str(sources.active_config_path())})
+
+    # ------------------------------------------------------------ 整理台 --
+    def _scope_args() -> tuple[str, list[int] | None, bool]:
+        payload = request.json or {}
+        raw_ids = payload.get("ids") or None
+        ids = [int(i) for i in raw_ids] if raw_ids else None
+        return (payload.get("scope") or "all", ids,
+                bool(payload.get("include_digested")))
+
+    @app.post("/api/briefs/estimate")
+    def api_brief_estimate():
+        """按下去之前先看這次會送多少、大概花多少。不呼叫 AI，不花錢。"""
+        scope, ids, include_digested = _scope_args()
+        selection = briefs.select(scope, ids=ids, include_digested=include_digested)
+        return jsonify(briefs.estimate(selection))
+
+    @app.post("/api/briefs/build")
+    def api_brief_build():
+        if not ai.available():
+            return jsonify({"ok": False, "reason": "AI 功能沒開，整理不了。"}), 503
+        scope, ids, include_digested = _scope_args()
+        started = briefs.run_in_background(scope, ids=ids,
+                                           include_digested=include_digested)
+        return jsonify({
+            "started": started,
+            "message": "開始整理" if started else "已經在整理了，等它跑完",
+            "state": briefs.STATE.snapshot(),
+        })
+
+    @app.get("/api/briefs/status")
+    def api_brief_status():
+        snap = briefs.STATE.snapshot()
+        snap["undigested"] = briefs.undigested_counts()
+        snap["undigested_total"] = sum(snap["undigested"].values())
+        return jsonify(snap)
+
+    @app.get("/api/briefs")
+    def api_briefs():
+        return jsonify({
+            "items": briefs.recent(limit=min(int(request.args.get("limit", 40)), 200)),
+            "undigested": briefs.undigested_counts(),
+        })
+
+    @app.get("/api/briefs/<int:brief_id>")
+    def api_brief(brief_id: int):
+        brief = briefs.get(brief_id)
+        if brief is None:
+            return jsonify({"error": "找不到這一期"}), 404
+        return jsonify(brief)
+
+    @app.delete("/api/briefs/<int:brief_id>")
+    def api_brief_delete(brief_id: int):
+        return jsonify(briefs.delete(brief_id))
+
+    @app.post("/api/briefs/skip-old")
+    def api_brief_skip_old():
+        """把 N 天前還沒整理的直接蓋章。不送 AI、不花錢，文章一篇都不刪。"""
+        payload = request.json or {}
+        try:
+            days = int(payload.get("days", 30))
+        except (TypeError, ValueError):
+            return jsonify({"error": "days 要是一個數字"}), 400
+        if days < 1:
+            return jsonify({"error": "days 至少要是 1，不然會把今天抓的也蓋掉"}), 400
+        n = briefs.skip_older_than(days, scope=payload.get("scope") or "all")
+        return jsonify({"skipped": n, "undigested": briefs.undigested_counts()})
+
+    @app.get("/api/brief-cards")
+    def api_brief_cards():
+        return jsonify({"items": briefs.cards(
+            category=request.args.get("category"),
+            kept_only=request.args.get("kept") == "1",
+            query=request.args.get("q") or None,
+            limit=min(int(request.args.get("limit", 120)), 400),
+        )})
+
+    @app.post("/api/brief-cards/<int:card_id>/keep")
+    def api_brief_card_keep(card_id: int):
+        kept = bool((request.json or {}).get("kept", True))
+        state = briefs.set_card_kept(card_id, kept)
+        if state is None:
+            return jsonify({"error": "找不到這張卡"}), 404
+        return jsonify(state)
 
     # ---------------------------------------------------------------- AI --
     @app.post("/api/digest")
