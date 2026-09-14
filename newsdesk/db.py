@@ -18,7 +18,7 @@ from typing import Any, Iterator
 
 from . import config
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _local = threading.local()
 
@@ -210,18 +210,6 @@ CREATE TABLE IF NOT EXISTS article_tags (
 );
 CREATE INDEX IF NOT EXISTS idx_article_tags_tag ON article_tags(tag_id);
 
-CREATE TABLE IF NOT EXISTS digests (
-    id            INTEGER PRIMARY KEY,
-    category      TEXT,                  -- NULL = 全部分類
-    covers_from   TEXT,
-    covers_to     TEXT,
-    article_count INTEGER NOT NULL DEFAULT 0,
-    body          TEXT NOT NULL,
-    model         TEXT,
-    created_at    TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_digests_created ON digests(created_at DESC);
-
 CREATE TABLE IF NOT EXISTS fetch_runs (
     id             INTEGER PRIMARY KEY,
     started_at     TEXT NOT NULL,
@@ -293,6 +281,18 @@ def _migrate(conn: sqlite3.Connection) -> list[str]:
                 continue
             conn.execute(stmt)
             done.append(column)
+
+    # v3：舊的 digests 表已經沒有任何程式在讀寫了（整理成簡報那個功能退場，
+    # 工作由 briefs 接手）。**只在它是空的時候才刪**——裡面要是真的有東西，
+    # 那是使用者的資料，寧可留一張沒人用的表，也不要替他決定丟掉。
+    if version < 3 and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='digests'"
+    ).fetchone():
+        if conn.execute("SELECT count(*) FROM digests").fetchone()[0] == 0:
+            conn.execute("DROP TABLE digests")
+            done.append("移除空的 digests 表")
+        else:
+            done.append("digests 表還有資料，先留著沒刪")
     return done
 
 
