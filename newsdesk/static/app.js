@@ -121,8 +121,10 @@ async function boot() {
 
   if (data.fetch_state.running) startPolling();
   else if (data.totals.total === 0) {
-    toast('資料庫還是空的，按左下角「抓取新資料」開始');
+    toast('資料庫還是空的，先去檯面按「抓取新資料」');
   }
+
+  await bootBench();
 }
 
 function applyCategoryCounts(categories) {
@@ -898,6 +900,417 @@ async function saveNote() {
   input.value = '';
   renderNotes(state.article.notes);
   toast('筆記存好了');
+}
+
+/* ═══════════════════════════════ 整理台 ══════════════════════════════════
+   檯面是「一篇一篇」，整理台是「一件一件」。同一批資料的兩種看法，
+   共用同一個資料庫，但整理台上的東西已經被壓過一次，而且只壓一次。
+
+   這裡完全不會自己去呼叫 AI。畫面上所有東西都是查資料庫查來的，
+   唯一會花錢的入口是你自己按下那顆「整理」。
+   ------------------------------------------------------------------------- */
+
+const bench = {
+  deck: 'brief',            // brief | desk
+  view: 'latest',           // latest（這一期） | browse（依領域瀏覽） | kept（釘住的）
+  scope: 'all',             // 要整理哪個範圍
+  briefId: null,            // 正在看哪一期
+  brief: null,
+  cards: [],
+  activeCard: null,
+  query: '',
+  polling: null,
+  forecastSeq: 0,
+};
+
+const DECK_KEY = 'newsdesk.deck';
+
+/* ------------------------------------------------------------ 分頁切換 --- */
+
+function setDeck(name) {
+  bench.deck = name;
+  $('#deck-desk').hidden = name !== 'desk';
+  $('#deck-brief').hidden = name !== 'brief';
+  $$('.deck-tab').forEach((t) => {
+    const on = t.dataset.deck === name;
+    t.classList.toggle('is-on', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  try { localStorage.setItem(DECK_KEY, name); } catch (_) { /* 無痕模式會丟錯，不重要 */ }
+}
+
+function syncDeckBadges() {
+  const b = state.boot;
+  if (!b) return;
+  $('#deck-badge-brief').textContent = b.undigested_total ? b.undigested_total : '';
+  $('#deck-badge-desk').textContent = b.totals.unread ? b.totals.unread : '';
+}
+
+/* -------------------------------------------------------------- 左欄 --- */
+
+function renderUndigested(categories) {
+  const rows = categories.map((c) => `
+    <div class="undig-row ${c.undigested ? '' : 'is-zero'}">
+      <span>${esc(c.label)}</span><em>${c.undigested || 0}</em>
+    </div>`).join('');
+  $('#undigested-list').innerHTML = rows || '<p class="rail-empty">還沒有資料</p>';
+}
+
+/** 按下去之前先告訴你要花多少。整理會花錢，這行必須在按鈕正上方。 */
+async function refreshForecast() {
+  const seq = ++bench.forecastSeq;
+  const el = $('#brief-forecast');
+  el.textContent = '正在算這次要送多少';
+  let f;
+  try {
+    f = await api('/api/briefs/estimate', { method: 'POST', body: { scope: bench.scope } });
+  } catch (e) {
+    if (seq === bench.forecastSeq) el.textContent = `算不出來：${e.message}`;
+    return;
+  }
+  if (seq !== bench.forecastSeq) return;     // 使用者已經換過範圍了，這份過期
+
+  if (!f.articles) {
+    el.innerHTML = '這個範圍裡<b>沒有</b>還沒整理過的文章。';
+    $('#brief-btn').disabled = true;
+    return;
+  }
+  $('#brief-btn').disabled = !window.NEWSDESK.aiEnabled;
+
+  const bits = [
+    `這次送 <b>${f.articles}</b> 篇`,
+    `分 <b>${f.batches}</b> 批`,
+    `估 <span class="forecast-cost">$${f.est_cost_usd.toFixed(2)}</span>`,
+  ];
+  const notes = [];
+  if (f.deferred) notes.push(`另外 ${f.deferred} 篇留到下一輪`);
+  if (f.reused_summaries) notes.push(`${f.reused_summaries} 篇直接用已有的摘要，不重送全文`);
+  notes.push(f.calibrated
+    ? `金額已用你前幾次的實際花費校正（×${f.calibration}）`
+    : '金額是預估，實際以 Claude 回報的為準');
+
+  el.innerHTML = bits.join('，')
+    + `<span class="forecast-note">${esc(notes.join('　·　'))}</span>`;
+}
+
+async function loadBriefs() {
+  const { items } = await api('/api/briefs');
+  const rows = items.map((b) => `
+    <button class="brief-row ${b.id === bench.briefId ? 'is-on' : ''}" data-brief="${b.id}">
+      ${esc(b.scope_label)} · ${b.card_count} 張卡
+      <span class="brief-when">${timeAgo(b.created_at)} · 讀了 ${b.article_count} 篇${
+        b.cost_usd ? ` · $${b.cost_usd.toFixed(2)}` : ''}</span>
+    </button>`).join('');
+  $('#brief-list').innerHTML = rows
+    || '<p class="rail-empty">還沒整理過任何一期</p>';
+  return items;
+}
+
+/* ------------------------------------------------------------ 中間 --- */
+
+function groupCards(cards) {
+  const labels = Object.fromEntries((state.boot?.categories || []).map((c) => [c.key, c.label]));
+  const order = (state.boot?.categories || []).map((c) => c.key);
+  const groups = new Map(order.map((k) => [k, []]));
+  cards.forEach((c) => {
+    if (!groups.has(c.category)) groups.set(c.category, []);
+    groups.get(c.category).push(c);
+  });
+
+  let html = '';
+  for (const [key, items] of groups) {
+    if (!items.length) continue;
+    html += `<h3 class="card-group-title">${esc(labels[key] || key)}</h3>`;
+    html += items.map((c) => `
+      <button class="card ${c.id === bench.activeCard?.id ? 'is-on' : ''} ${c.is_kept ? 'is-kept' : ''}"
+              data-card="${c.id}" data-importance="${c.importance}">
+        <p class="card-title">${esc(c.title)}</p>
+        <p class="card-gist">${esc(c.gist)}</p>
+        <div class="card-meta">
+          <span>來源 ${c.sources.length} 篇</span>
+          <span>${esc(c.scope_label)} · ${timeAgo(c.created_at)}</span>
+        </div>
+      </button>`).join('');
+  }
+  return html;
+}
+
+function renderBench() {
+  const overview = $('#overview');
+  const showOverview = bench.view === 'latest' && bench.brief?.overview;
+  overview.hidden = !showOverview;
+  if (showOverview) overview.textContent = bench.brief.overview;
+
+  $('#cards').innerHTML = bench.cards.length
+    ? groupCards(bench.cards)
+    : blankBench();
+  $('#brief-standfirst').textContent = benchStandfirst();
+}
+
+function benchStandfirst() {
+  const undone = state.boot?.undigested_total || 0;
+  if (bench.view === 'kept') return `你釘住的 ${bench.cards.length} 張卡`;
+  if (bench.view === 'browse') {
+    return bench.query
+      ? `搜「${bench.query}」找到 ${bench.cards.length} 張卡`
+      : `整理過的卡片共 ${bench.cards.length} 張，依領域排好了`;
+  }
+  if (!bench.brief) return `整理台還是空的。左邊有 ${undone} 篇沒整理過的，按「整理」壓成卡片。`;
+  return `${bench.brief.scope_label} · ${bench.brief.card_count} 張卡，`
+       + `從 ${bench.brief.article_count} 篇文章整理出來 · ${timeAgo(bench.brief.created_at)}`;
+}
+
+function blankBench() {
+  if (bench.view === 'kept') {
+    return '<div class="blank"><b>還沒釘住任何一張卡</b>'
+         + '在卡片上按「釘住」，之後不管過幾期都找得回來。</div>';
+  }
+  if (bench.query) {
+    return `<div class="blank"><b>找不到符合的卡片</b>換個關鍵字試試。</div>`;
+  }
+  const undone = state.boot?.undigested_total || 0;
+  if (!window.NEWSDESK.aiEnabled) {
+    return '<div class="blank"><b>AI 功能沒開，整理不了</b>'
+         + '裝好官方 Claude Code 並登入，重開這支程式就會自動偵測到。</div>';
+  }
+  return `<div class="blank"><b>整理台還是空的</b>`
+       + `左邊有 ${undone} 篇抓下來但還沒整理過的。按「整理」，`
+       + `它會讀過一輪、壓成幾張主題卡放在這裡。同一篇只會被讀一次。</div>`;
+}
+
+/* ------------------------------------------------------------ 右欄 --- */
+
+function renderCardDetail(card) {
+  bench.activeCard = card;
+  $('#card-empty').hidden = true;
+  $('#card-detail').hidden = false;
+
+  $('#card-title').textContent = card.title;
+  const labels = Object.fromEntries((state.boot?.categories || []).map((c) => [c.key, c.label]));
+  const weight = ['', '存著備查', '有空看', '再忙也該知道'][card.importance] || '';
+  $('#card-facts').innerHTML = `
+    <dt>領域</dt><dd>${esc(labels[card.category] || card.category)}</dd>
+    <dt>份量</dt><dd>${esc(weight)}</dd>
+    <dt>出自</dt><dd>${esc(card.scope_label)} · ${timeAgo(card.created_at)}</dd>`;
+
+  $('#card-gist').textContent = card.gist;
+  $('#card-why-block').hidden = !card.why;
+  $('#card-why').textContent = card.why || '';
+
+  const keepBtn = $('#card-keep-btn');
+  keepBtn.textContent = card.is_kept ? '取消釘住' : '釘住';
+  keepBtn.classList.toggle('act-primary', !card.is_kept);
+
+  $('#card-sources').innerHTML = card.sources.map((s) => `
+    <button class="card-source ${s.is_read ? 'is-read' : ''}" data-src="${s.id}">
+      ${esc(s.title)}
+      <span class="src-where">${esc(s.source_name)} · ${timeAgo(s.published_at)}${
+        s.is_read ? ' · 讀過了' : ''}</span>
+    </button>`).join('') || '<p class="rail-empty">這張卡沒有連到文章</p>';
+
+  $$('.card').forEach((el) => el.classList.toggle('is-on', Number(el.dataset.card) === card.id));
+}
+
+function clearCardDetail() {
+  bench.activeCard = null;
+  $('#card-empty').hidden = false;
+  $('#card-detail').hidden = true;
+  $$('.card').forEach((el) => el.classList.remove('is-on'));
+}
+
+/* ------------------------------------------------------------ 載入 --- */
+
+async function openBrief(id) {
+  bench.view = 'latest';
+  syncBenchTabs();
+  bench.brief = await api(`/api/briefs/${id}`);
+  bench.briefId = id;
+  bench.cards = bench.brief.cards;
+  clearCardDetail();
+  renderBench();
+  $$('.brief-row').forEach((r) => r.classList.toggle('is-on', Number(r.dataset.brief) === id));
+}
+
+async function loadCards() {
+  const q = new URLSearchParams();
+  if (bench.view === 'kept') q.set('kept', '1');
+  if (bench.query) q.set('q', bench.query);
+  const { items } = await api(`/api/brief-cards?${q}`);
+  bench.brief = null;
+  bench.briefId = null;
+  bench.cards = items;
+  clearCardDetail();
+  renderBench();
+  $$('.brief-row').forEach((r) => r.classList.remove('is-on'));
+}
+
+function syncBenchTabs() {
+  $$('.btab').forEach((t) => {
+    const on = t.dataset.bview === bench.view;
+    t.classList.toggle('is-on', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+async function refreshBench() {
+  if (bench.view === 'latest') {
+    const items = await loadBriefs();
+    if (items.length) await openBrief(bench.briefId || items[0].id);
+    else { bench.brief = null; bench.cards = []; clearCardDetail(); renderBench(); }
+  } else {
+    await loadBriefs();
+    await loadCards();
+  }
+}
+
+/* ------------------------------------------------------------ 整理 --- */
+
+async function startBrief() {
+  $('#brief-btn').disabled = true;
+  try {
+    const res = await api('/api/briefs/build', { method: 'POST', body: { scope: bench.scope } });
+    toast(res.message);
+    pollBrief();
+  } catch (e) {
+    toast(`整理啟動失敗：${e.message}`);
+    $('#brief-btn').disabled = false;
+  }
+}
+
+function pollBrief() {
+  $('#brief-btn').disabled = true;
+  $('#brief-progress').hidden = false;
+  clearInterval(bench.polling);
+
+  bench.polling = setInterval(async () => {
+    let snap;
+    try { snap = await api('/api/briefs/status'); }
+    catch (_) { return; }
+
+    const pct = snap.total ? Math.round((snap.done / snap.total) * 100) : 8;
+    $('#brief-progress-bar').style.width = `${pct}%`;
+    $('#brief-status').textContent = snap.message || '整理中';
+
+    if (snap.running) return;
+
+    clearInterval(bench.polling);
+    $('#brief-btn').disabled = false;
+    $('#brief-progress').hidden = true;
+
+    const r = snap.last_result;
+    if (r && r.ok) {
+      toast(`整理完了：${r.cards} 張卡，讀了 ${r.articles} 篇，花了 $${r.cost_usd.toFixed(2)}`
+            + (r.dropped ? `（丟掉 ${r.dropped} 張引用不到來源的）` : ''));
+      (r.errors || []).forEach((msg) => toast(msg));
+      bench.briefId = r.brief_id;
+    } else if (snap.phase === 'error') {
+      toast(`整理失敗：${snap.message}`);
+    }
+    await reloadBoot();
+    await refreshBench();
+    await refreshForecast();
+  }, 2000);
+}
+
+async function skipOld() {
+  const days = Number(prompt('幾天前的未整理文章要直接標成已整理？\n\n'
+    + '（不會送給 AI、不花錢，文章一篇都不會刪，檯面上照樣搜得到。\n'
+    + '這是用來清掉第一次使用時累積下來的舊帳。）', '30'));
+  if (!days || days < 1) return;
+  const res = await api('/api/briefs/skip-old',
+                        { method: 'POST', body: { days, scope: bench.scope } });
+  toast(`${res.skipped} 篇標成已整理，沒有花任何費用`);
+  await reloadBoot();
+  await refreshForecast();
+}
+
+/** 重新拿一份 bootstrap，兩個分頁的數字一起更新。 */
+async function reloadBoot() {
+  const fresh = await api('/api/bootstrap');
+  state.boot = fresh;                 // 注意：不覆蓋 state.daysAway
+  applyCategoryCounts(fresh.categories);
+  renderUndigested(fresh.categories);
+  syncDeckBadges();
+  $('#c-all').textContent = fresh.totals.total;
+  $('#c-unread').textContent = fresh.totals.unread;
+  $('#c-kept').textContent = fresh.totals.kept;
+  $('#c-read').textContent = fresh.totals.total - fresh.totals.unread;
+}
+
+/* ------------------------------------------------------------ 接線 --- */
+
+function wireBench() {
+  $$('.deck-tab').forEach((t) => t.addEventListener('click', () => setDeck(t.dataset.deck)));
+
+  $('#brief-scope').addEventListener('change', (e) => {
+    bench.scope = e.target.value;
+    refreshForecast();
+  });
+  $('#brief-btn').addEventListener('click', startBrief);
+  $('#skip-old-btn').addEventListener('click', () => skipOld().catch((e) => toast(e.message)));
+
+  $('#brief-list').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-brief]');
+    if (row) openBrief(Number(row.dataset.brief)).catch((err) => toast(err.message));
+  });
+
+  $$('.btab').forEach((t) => t.addEventListener('click', async () => {
+    bench.view = t.dataset.bview;
+    syncBenchTabs();
+    if (bench.view === 'latest') { bench.query = ''; $('#card-search').value = ''; }
+    await refreshBench();
+  }));
+
+  $('#card-search-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    bench.query = $('#card-search').value.trim();
+    if (bench.query && bench.view === 'latest') { bench.view = 'browse'; syncBenchTabs(); }
+    await loadCards();
+  });
+
+  $('#cards').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-card]');
+    if (!el) return;
+    const card = bench.cards.find((c) => c.id === Number(el.dataset.card));
+    if (card) renderCardDetail(card);
+  });
+
+  $('#card-keep-btn').addEventListener('click', async () => {
+    const card = bench.activeCard;
+    if (!card) return;
+    const res = await api(`/api/brief-cards/${card.id}/keep`,
+                          { method: 'POST', body: { kept: !card.is_kept } });
+    card.is_kept = res.is_kept;
+    renderBench();          // 卡片牆上那道綠邊要跟著變
+    renderCardDetail(card);
+    toast(card.is_kept ? '釘住了' : '取消釘住');
+  });
+
+  // 從卡片跳到它引用的那篇原文——整理台與檯面之間唯一的通道
+  $('#card-sources').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-src]');
+    if (!el) return;
+    setDeck('desk');
+    openArticle(Number(el.dataset.src)).catch((err) => toast(err.message));
+  });
+}
+
+async function bootBench() {
+  wireBench();
+  try {
+    const saved = localStorage.getItem(DECK_KEY);
+    if (saved === 'desk' || saved === 'brief') setDeck(saved);
+  } catch (_) { /* 讀不到就用預設的整理台 */ }
+
+  renderUndigested(state.boot.categories);
+  syncDeckBadges();
+  if (!window.NEWSDESK.aiEnabled) {
+    $('#brief-btn').disabled = true;
+    $('#brief-btn').title = '要先裝好官方 Claude Code 並登入';
+  }
+  await refreshBench();
+  await refreshForecast();
+  if (state.boot.brief_state?.running) pollBrief();
 }
 
 /* ------------------------------------------------------------ 起動 --- */

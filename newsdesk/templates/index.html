@@ -11,15 +11,26 @@
 </head>
 <body>
 
-<div class="desk">
+<!-- ══════════════════════════════ 最上層：兩個大分頁 ═══════════════════════
+     整理台＝壓縮過的、分門別類的卡片；檯面＝原封不動的閱讀介面。
+     順序是刻意的：整理台在前，因為它才是「沒時間的時候該看的那一個」。 -->
+<header class="deckbar">
+  <span class="wordmark">情報桌</span>
+  <nav class="decks" role="tablist" aria-label="主要分頁">
+    <button class="deck-tab is-on" data-deck="brief" role="tab" aria-selected="true">
+      整理台<em class="deck-badge" id="deck-badge-brief"></em>
+    </button>
+    <button class="deck-tab" data-deck="desk" role="tab" aria-selected="false">
+      檯面<em class="deck-badge" id="deck-badge-desk"></em>
+    </button>
+  </nav>
+  <button id="theme-toggle" class="icon-btn" title="切換日間／夜間" aria-label="切換日間或夜間顯示">◐</button>
+</header>
+
+<div class="desk" id="deck-desk" hidden>
 
   <!-- ══════════════════════════════════ 左：檢索 ══════════════════════════ -->
   <aside class="rail">
-    <div class="rail-head">
-      <span class="wordmark">情報桌</span>
-      <button id="theme-toggle" class="icon-btn" title="切換日間／夜間" aria-label="切換日間或夜間顯示">◐</button>
-    </div>
-
     <form id="search-form" class="search" role="search">
       <input id="search-input" type="search" placeholder="搜尋封存的全文" autocomplete="off"
              aria-label="搜尋已封存的文章全文">
@@ -150,6 +161,100 @@
                   placeholder="寫下你的想法。這些之後會餵給 AI 做二次整理。"
                   aria-label="新增筆記"></textarea>
         <button id="note-save" class="act-btn act-primary">存筆記</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ══════════════════════════════════ 整理台 ═══════════════════════════════
+     左：範圍與期數　中：總覽與卡片　右：卡片詳情與它引用的文章 -->
+<div class="bench" id="deck-brief">
+
+  <!-- ─────────────────────────────── 左：整理 ───────────────────────────── -->
+  <aside class="rail">
+
+    <div class="rail-block">
+      <h2 class="rail-title">整理</h2>
+
+      <label class="field-label" for="brief-scope">範圍</label>
+      <select id="brief-scope" class="line-select">
+        <option value="all">全領域</option>
+        {% for c in categories %}
+        <option value="{{ c.key }}">{{ c.label }}</option>
+        {% endfor %}
+      </select>
+
+      <div id="brief-forecast" class="forecast">正在算這次要送多少</div>
+
+      <button id="brief-btn" class="pull-btn">整理</button>
+      <div id="brief-status" class="fetch-status"></div>
+      <div class="progress" id="brief-progress" hidden><i id="brief-progress-bar"></i></div>
+    </div>
+
+    <div class="rail-block">
+      <h2 class="rail-title">還沒整理</h2>
+      <div id="undigested-list" class="source-list"></div>
+      <button id="skip-old-btn" class="rail-link as-button">清掉 30 天前的舊帳</button>
+    </div>
+
+    <div class="rail-block" id="brief-list-block">
+      <h2 class="rail-title">期數</h2>
+      <div id="brief-list" class="brief-list"></div>
+    </div>
+  </aside>
+
+  <!-- ─────────────────────────────── 中：卡片 ───────────────────────────── -->
+  <main class="main">
+
+    <div class="tabs" role="tablist" aria-label="卡片檢視">
+      <button class="btab is-on" data-bview="latest" role="tab" aria-selected="true">這一期</button>
+      <button class="btab" data-bview="browse" role="tab" aria-selected="false">依領域瀏覽</button>
+      <button class="btab" data-bview="kept" role="tab" aria-selected="false">釘住的</button>
+      <form id="card-search-form" class="card-search" role="search">
+        <input id="card-search" type="search" placeholder="搜尋卡片" autocomplete="off"
+               aria-label="搜尋整理過的卡片">
+      </form>
+    </div>
+
+    <div class="sheet">
+      <header class="standfirst">
+        <p id="brief-standfirst">整理台還是空的</p>
+      </header>
+
+      <div id="overview" class="overview" hidden></div>
+      <div id="cards" class="cards"></div>
+    </div>
+  </main>
+
+  <!-- ─────────────────────────────── 右：這張卡 ─────────────────────────── -->
+  <aside class="inspector">
+    <div id="card-empty" class="inspector-empty">
+      <h2 class="rail-title">這張卡</h2>
+      <p>點一張卡片，這裡會出現它完整的說明，還有它是從哪幾篇文章整理出來的。</p>
+    </div>
+
+    <div id="card-detail" hidden>
+      <h2 class="rail-title">這張卡</h2>
+      <p class="insp-title" id="card-title"></p>
+      <dl class="facts" id="card-facts"></dl>
+
+      <div class="insp-actions">
+        <button id="card-keep-btn" class="act-btn">釘住</button>
+      </div>
+
+      <div class="insp-block">
+        <h3 class="insp-label">發生了什麼</h3>
+        <p class="card-text" id="card-gist"></p>
+      </div>
+
+      <div class="insp-block" id="card-why-block">
+        <h3 class="insp-label">為什麼值得知道</h3>
+        <p class="card-text" id="card-why"></p>
+      </div>
+
+      <div class="insp-block">
+        <h3 class="insp-label">從這幾篇整理出來</h3>
+        <div id="card-sources" class="card-sources"></div>
       </div>
     </div>
   </aside>
