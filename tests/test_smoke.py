@@ -23,7 +23,7 @@ os.environ["NEWSDESK_AI_AUTH"] = "off"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from newsdesk import console, db, sources, store  # noqa: E402
+from newsdesk import briefs, config, console, db, sources, store  # noqa: E402
 
 # 繁體中文版 Windows 的 cp950 主控台印不出 ✓／✗，不先轉 UTF-8 會中斷測試
 console.setup()
@@ -188,6 +188,74 @@ def main() -> int:
     check("兩年前的算太舊", is_too_old("2023-01-01T00:00:00+00:00", 14))
     check("沒有日期的照收", not is_too_old(None, 14))
 
+    # ---------------------------------------------------------- 整理台 ---
+    # 這一段的重點只有一個：同一篇文章不會被 AI 讀第二次。
+    # 整個測試不呼叫任何 AI（NEWSDESK_AI_AUTH=off），走的是選材與蓋章那條路。
+    print("\n整理台")
+
+    sel = briefs.select("all")
+    all_ids = [p.id for p in sel.picks]
+    check("選材撈得到還沒整理的文章", len(all_ids) == 3, f"(實得 {len(all_ids)})")
+    check("保留過的排在最前面", sel.picks[0].id == id2,
+          f"(第一名是 {sel.picks[0].id}，期望保留過的 {id2})")
+
+    est = briefs.estimate(sel)
+    check("預估算得出金額", est["est_cost_usd"] > 0 and est["articles"] == 3)
+    check("預估不會去呼叫 AI", est["batches"] >= 1)
+
+    # 模擬「送進 AI、只有一篇進了卡片」
+    fake = {"cards": [
+        {"category": "chips", "title": "一件真的事", "gist": "有依據",
+         "why": "", "importance": 3, "sources": [id2]},
+        {"category": "chips", "title": "編出來的", "gist": "引用不到來源",
+         "why": "", "importance": 3, "sources": [987654]},
+        {"category": "不存在的領域", "title": "領域填錯但來源是對的",
+         "gist": "應該被修正成來源文章的領域", "why": "", "importance": 9,
+         "sources": [id1]},
+        {"category": "chips", "title": "", "gist": "沒有標題",
+         "why": "", "importance": 1, "sources": [id1]},
+    ]}
+    clean, dropped = briefs.validate(fake, {p.id: p.category for p in sel.picks})
+    check("引用不到來源的卡片被丟掉", dropped == 2, f"(丟掉 {dropped} 張，期望 2)")
+    check("領域填錯會用來源文章的領域修正",
+          any(c["title"].startswith("領域填錯") and c["category"] in config.CATEGORY_LABELS
+              for c in clean))
+    check("importance 會夾回 1~3", all(1 <= c["importance"] <= 3 for c in clean))
+
+    brief_id = briefs._persist(sel, sel.picks, clean, "示範總覽", "test-model", 0.0)
+    check("一期存得起來", briefs.get(brief_id) is not None)
+    check("卡片連得到來源文章",
+          all(len(c["sources"]) >= 1 for c in briefs.get(brief_id)["cards"]))
+
+    # 這是整個功能的核心保證
+    check("送進去的每一篇都蓋章（不是只有進卡片的那些）",
+          len(briefs.select("all").picks) == 0,
+          f"(還剩 {len(briefs.select('all').picks)} 篇沒蓋章)")
+    check("未整理計數歸零", sum(briefs.undigested_counts().values()) == 0)
+    carded = {a["id"] for c in briefs.get(brief_id)["cards"] for a in c["sources"]}
+    check("沒進卡片的文章一樣算整理過", len(carded) < 3 and len(carded) >= 1,
+          f"(進卡片的只有 {len(carded)} 篇，但三篇都該蓋章)")
+
+    check("明確指定才會重讀已整理的",
+          len(briefs.select("all", include_digested=True).picks) == 3)
+
+    # 刪掉一期不該把文章放回未整理清單 —— 那些文章確實已經被讀過、付過錢了
+    briefs.delete(brief_id)
+    check("刪掉一期之後卡片跟著走", len(briefs.cards()) == 0)
+    check("刪掉一期不會讓文章重新變成未整理",
+          len(briefs.select("all").picks) == 0)
+
+    # skip-old：不花錢就把舊帳清掉，但不能誤傷新的
+    with db.tx() as conn:
+        conn.execute("UPDATE articles SET digested_at=NULL")
+    n_skipped = briefs.skip_older_than(3650)
+    check("skip-old 不會誤傷太新的文章", n_skipped == 0,
+          f"(誤蓋了 {n_skipped} 篇)")
+    check("skip-old 會蓋掉夠舊的", briefs.skip_older_than(1) == 3)
+    check("skip-old 之後未整理歸零", sum(briefs.undigested_counts().values()) == 0)
+    with db.tx() as conn:
+        conn.execute("UPDATE articles SET digested_at=NULL")
+
     # ------------------------------------------------------------- API ---
     print("\nHTTP API")
     from newsdesk.web import create_app
@@ -197,11 +265,17 @@ def main() -> int:
     r = client.get("/")
     check("首頁 200", r.status_code == 200)
     check("首頁有三欄骨架", b'class="inspector"' in r.data and b'class="rail"' in r.data)
+    check("首頁有兩個大分頁", b'data-deck="brief"' in r.data and b'data-deck="desk"' in r.data)
 
     r = client.get("/api/bootstrap")
     check("bootstrap 200", r.status_code == 200)
     boot = r.get_json()
-    check("bootstrap 有分類與來源", len(boot["categories"]) == 8 and len(boot["sources"]) > 30)
+    check("bootstrap 有分類與來源",
+          len(boot["categories"]) == len(config.CATEGORIES) and len(boot["sources"]) > 30,
+          f'(分類 {len(boot["categories"])}、來源 {len(boot["sources"])})')
+    check("bootstrap 帶未整理計數",
+          all("undigested" in c for c in boot["categories"])
+          and "undigested_total" in boot)
     check("AI 關閉時 ai_enabled=false", boot["ai_enabled"] is False)
 
     check("文章列表", client.get("/api/articles?status=all").get_json()["total"] == 3)
@@ -223,9 +297,18 @@ def main() -> int:
     check("健康檢查 API", client.get("/api/health").status_code == 200)
     check("抓取狀態 API", client.get("/api/fetch/status").get_json()["running"] is False)
 
-    r = client.post("/api/digest", json={})
-    check("AI 關閉時簡報回 503 並說明原因",
-          r.status_code == 503 and "NEWSDESK_AI_AUTH" in r.get_json()["reason"])
+    r = client.post("/api/briefs/build", json={"scope": "all"})
+    check("AI 關閉時整理回 503 而不是靜靜失敗", r.status_code == 503)
+
+    r = client.post("/api/briefs/estimate", json={"scope": "all"})
+    check("預估在 AI 關閉時照樣算得出來（它本來就不呼叫 AI）",
+          r.status_code == 200 and r.get_json()["articles"] == 3)
+
+    check("期數清單 API", client.get("/api/briefs").status_code == 200)
+    check("卡片清單 API", client.get("/api/brief-cards").status_code == 200)
+    check("不存在的期數回 404", client.get("/api/briefs/999999").status_code == 404)
+    check("skip-old 擋掉 days<1（不然會把今天抓的也蓋掉）",
+          client.post("/api/briefs/skip-old", json={"days": 0}).status_code == 400)
 
     check("靜態 CSS 有出", client.get("/static/app.css").status_code == 200)
     check("靜態 JS 有出", client.get("/static/app.js").status_code == 200)

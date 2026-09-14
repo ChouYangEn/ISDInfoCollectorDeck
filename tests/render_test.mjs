@@ -54,7 +54,7 @@ ok(`左欄列出 ${sources.length} 個來源`, sources.length > 30);
 ok('來源有未讀數', Array.from(sources).some(s => s.querySelector('em').textContent.trim()));
 
 const tabs = d.querySelectorAll('.tab');
-ok('分頁有 9 個（全部 + 8 分類）', tabs.length === 9, `(實得 ${tabs.length})`);
+ok('分類分頁有 12 個（全部 + 11 領域）', tabs.length === 12, `(實得 ${tabs.length})`);
 const counts = Array.from(d.querySelectorAll('.tab-count')).filter(e=>e.textContent).length;
 ok(`分頁顯示未讀數（${counts} 個分類有數字）`, counts === 5, `(實得 ${counts})`);
 
@@ -66,7 +66,7 @@ ok('計數器：未讀 8', d.querySelector('#c-unread').textContent === '8');
 ok('計數器：保留 3', d.querySelector('#c-kept').textContent === '3');
 ok('計數器：讀過 4', d.querySelector('#c-read').textContent === '4');
 
-ok('沒 API key 時簡報鈕停用', d.querySelector('#digest-btn').disabled === true);
+ok('AI 關掉時整理鈕停用', d.querySelector('#brief-btn').disabled === true);
 ok('檢視器預設是空狀態', d.querySelector('#inspector-detail').hidden === true);
 
 // 點開一篇
@@ -112,7 +112,46 @@ ok('換分類：中間切回清單', d.querySelector('#view-list').hidden === fa
    && d.querySelector('#view-reader').hidden === true);
 ok('換分類：檢視器也一起清空', d.querySelector('#inspector-detail').hidden === true,
    '(檢視器停在上一篇 = 舊 bug 復發)');
-ok('換分類：簡報面板收起來', d.querySelector('#digest').hidden === true);
+
+/* ─────────────────────────── 整理台 ─────────────────────────── */
+console.log('');
+console.log('整理台');
+console.log('');
+
+d.querySelector('[data-deck="brief"]').dispatchEvent(new window.MouseEvent('click', {bubbles:true}));
+await new Promise(r => setTimeout(r, 500));
+ok('切到整理台：檯面收起、整理台出現',
+   d.querySelector('#deck-brief').hidden === false && d.querySelector('#deck-desk').hidden === true);
+
+const cards = d.querySelectorAll('.card');
+ok(`示範那一期渲染出 ${cards.length} 張卡`, cards.length === 2, `(示範資料有 2 張)`);
+ok('卡片依領域分組', d.querySelectorAll('.card-group-title').length === 2);
+ok('重要度寫進 data-importance',
+   Array.from(cards).every(c => ['1','2','3'].includes(c.dataset.importance)));
+ok('總覽有顯示', d.querySelector('#overview').hidden === false
+   && d.querySelector('#overview').textContent.length > 50);
+ok('未整理清單列出全部 11 個領域', d.querySelectorAll('.undig-row').length === 11,
+   `(實得 ${d.querySelectorAll('.undig-row').length})`);
+ok('期數清單有示範那一期', d.querySelectorAll('.brief-row').length === 1);
+
+const forecast = d.querySelector('#brief-forecast').textContent;
+ok('示範資料全部整理過了，預估行要說沒東西可整理',
+   /沒有/.test(forecast), `實得: ${forecast.trim().slice(0, 60)}`);
+ok('沒東西可整理時「整理」鈕要停用', d.querySelector('#brief-btn').disabled === true);
+
+cards[0].dispatchEvent(new window.MouseEvent('click', {bubbles:true}));
+await new Promise(r => setTimeout(r, 300));
+ok('點卡片會開右欄', d.querySelector('#card-detail').hidden === false);
+const srcs = d.querySelectorAll('.card-source');
+ok('右欄列出這張卡引用的文章', srcs.length >= 1, `(實得 ${srcs.length})`);
+
+// 從卡片跳回檯面看原文 —— 兩個分頁之間唯一的通道
+srcs[0].dispatchEvent(new window.MouseEvent('click', {bubbles:true}));
+await new Promise(r => setTimeout(r, 900));
+ok('點來源文章會跳到檯面', d.querySelector('#deck-desk').hidden === false
+   && d.querySelector('#deck-brief').hidden === true);
+ok('而且直接打開那篇原文', d.querySelector('#view-reader').hidden === false,
+   '(應該進閱讀視圖，不是停在清單)');
 
 console.log(fails.length ? `\n\x1b[31m${fails.length} 項失敗\x1b[0m\n` : '\n\x1b[32m前端渲染全部正確。\x1b[0m\n');
 process.exit(fails.length ? 1 : 0);
