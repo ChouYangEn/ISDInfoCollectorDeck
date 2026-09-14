@@ -10,6 +10,9 @@
 
 假文章的 source_key 一律是 demo_ 開頭，--clear 只會刪這些，
 不會動到你真的抓回來的東西。
+
+也會塞一期假的整理結果，這樣整理台不用真的花錢呼叫 AI 就看得到長什麼樣。
+那一期的 scope_label 寫「示範」，一眼認得出來不是真的整理出來的。
 """
 
 from __future__ import annotations
@@ -165,6 +168,7 @@ def seed() -> int:
         if i in (0, 5):
             store.set_rating(article_id, 5 if i == 0 else 4)
 
+    _seed_brief(created)
     return len(created)
 
 
@@ -173,7 +177,64 @@ def clear() -> int:
         n = conn.execute(
             f"SELECT count(*) FROM articles WHERE source_key LIKE '{DEMO_PREFIX}%'"
         ).fetchone()[0]
+        # 示範的那一期也要一起走，不然清完文章之後整理台會留一期引用不到任何
+        # 東西的空殼。卡片與 card_articles 靠外鍵 CASCADE 跟著刪。
+        conn.execute("DELETE FROM briefs WHERE model='demo'")
         conn.execute(f"DELETE FROM articles WHERE source_key LIKE '{DEMO_PREFIX}%'")
         conn.execute(f"DELETE FROM sources WHERE key LIKE '{DEMO_PREFIX}%'")
     db.rebuild_fts()
     return n
+
+
+# ---------------------------------------------------------------------------
+# 一期假的整理結果
+# ---------------------------------------------------------------------------
+
+# (領域, 標題, 發生了什麼, 為什麼值得知道, 重要度, 引用 SAMPLES 裡的第幾篇)
+DEMO_CARDS = [
+    ("chips", "先進封裝取代晶圓產能，成為 AI 晶片出貨的真正瓶頸",
+     "分析指出限制條件已經從晶圓廠移到 CoWoS 這類先進封裝。擴產週期以季計算，"
+     "但客戶端的訂單修正以週發生，兩個時間尺度對不上。",
+     "如果瓶頸真的換了位置，那所有「晶圓產能開出來就會緩解」的推論都要重算。", 3, [0]),
+    ("ai", "長上下文推論的成本開始被實際壓下來",
+     "一篇 arXiv 論文提出在推論階段動態決定注意力稀疏模式，在 128k 上下文下把延遲降低約四成。",
+     "長上下文一直是「能用但太貴」，成本曲線一變，可以做的產品形態就變了。", 2, [1]),
+]
+
+
+def _seed_brief(article_ids: list[int]) -> None:
+    """塞一期看得出樣子的整理結果。只引用真的存在的示範文章，不憑空生編號。"""
+    if not article_ids:
+        return
+    now = db.now_iso()
+    with db.tx() as conn:
+        cur = conn.execute(
+            """INSERT INTO briefs(scope, scope_label, covers_from, covers_to,
+                   article_count, card_count, overview, model, cost_usd, created_at)
+               VALUES ('all', '示範', NULL, NULL, ?, ?, ?, 'demo', 0, ?)""",
+            (len(article_ids), len(DEMO_CARDS),
+             "這一期最值得注意的是兩件事在同一個方向上：AI 晶片的瓶頸從晶圓產能移到了先進封裝，"
+             "而長上下文推論的成本同時被壓下四成。前者限制供給、後者放大需求，中間夾著的是"
+             "「算力到底夠不夠」這個問題——短期內答案取決於封裝擴產的速度，不是晶圓廠的數字。"
+             "（這是示範用的假資料，按左邊的「整理」才會產生真的。）",
+             now),
+        )
+        brief_id = cur.lastrowid
+        for category, title, gist, why, importance, refs in DEMO_CARDS:
+            ids = [article_ids[i] for i in refs if i < len(article_ids)]
+            if not ids:
+                continue
+            cc = conn.execute(
+                """INSERT INTO brief_cards(brief_id, category, title, gist, why,
+                       importance, created_at) VALUES (?,?,?,?,?,?,?)""",
+                (brief_id, category, title, gist, why, importance, now),
+            )
+            conn.executemany(
+                "INSERT OR IGNORE INTO card_articles(card_id, article_id) VALUES (?,?)",
+                [(cc.lastrowid, aid) for aid in ids],
+            )
+        conn.execute(
+            f"UPDATE articles SET digested_at=?, digest_brief_id=? "
+            f"WHERE id IN ({','.join('?' * len(article_ids))})",
+            [now, brief_id, *article_ids],
+        )
