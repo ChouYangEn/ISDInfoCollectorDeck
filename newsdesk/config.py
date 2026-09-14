@@ -102,6 +102,10 @@ BRIEF_SNIPPET_CHARS = int(os.environ.get("NEWSDESK_BRIEF_SNIPPET_CHARS", "600"))
 # 一批最多幾個字元，以及最多分幾批。超過批數上限的那些這輪不送，留到下一輪。
 BRIEF_BATCH_CHARS = int(os.environ.get("NEWSDESK_BRIEF_BATCH_CHARS", "40000"))
 BRIEF_MAX_BATCHES = int(os.environ.get("NEWSDESK_BRIEF_MAX_BATCHES", "4"))
+# 一輪整理的花費硬上限（美金）。超過就中止，剩下的留到下一輪。
+# 刻意跟 AI_MAX_BUDGET_USD 分開：單篇摘要花幾分錢，整理一輪是幾毛到一塊多，
+# 拿同一個數字管兩件事，不是摘要浪費就是整理跑到一半被砍掉。
+BRIEF_MAX_BUDGET_USD = float(os.environ.get("NEWSDESK_BRIEF_MAX_BUDGET_USD", "3.00"))
 
 # --- 選用整合 ---
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
