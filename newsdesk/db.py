@@ -18,7 +18,7 @@ from typing import Any, Iterator
 
 from . import config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _local = threading.local()
 
@@ -90,6 +90,51 @@ CREATE TABLE IF NOT EXISTS sources (
     sort_order    INTEGER NOT NULL DEFAULT 100
 );
 
+-- ---------------------------------------------------------------------------
+-- 整理台
+-- ---------------------------------------------------------------------------
+-- 一次「整理」＝一期 brief。一期裡面有數張主題卡（brief_cards），每張卡都要
+-- 至少連到一篇真的存在的來源文章（card_articles）——AI 引用不到來源的卡片
+-- 在寫進資料庫之前就會被丟掉，所以這裡不會有憑空生出來的東西。
+--
+-- 卡片一旦寫進來就是純資料。之後怎麼翻、怎麼分組、怎麼搜尋都只是查這幾張表，
+-- 不會再呼叫一次 AI。會花錢的只有「吃新文章」那一步。
+CREATE TABLE IF NOT EXISTS briefs (
+    id            INTEGER PRIMARY KEY,
+    scope         TEXT NOT NULL,          -- all | <category key> | selection
+    scope_label   TEXT NOT NULL,          -- 顯示用：「全領域」「戰爭快訊」「手選 8 篇」
+    covers_from   TEXT,                   -- 這期吃掉的文章裡最早的發布時間
+    covers_to     TEXT,
+    article_count INTEGER NOT NULL DEFAULT 0,   -- 送進 AI 的篇數（不是進了卡片的篇數）
+    card_count    INTEGER NOT NULL DEFAULT 0,
+    overview      TEXT,                   -- 跨領域總覽，只有整理全領域時才有
+    model         TEXT,
+    cost_usd      REAL NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_briefs_created ON briefs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS brief_cards (
+    id         INTEGER PRIMARY KEY,
+    brief_id   INTEGER NOT NULL REFERENCES briefs(id) ON DELETE CASCADE,
+    category   TEXT NOT NULL,
+    title      TEXT NOT NULL,             -- 主題名，不是某一篇的標題
+    gist       TEXT NOT NULL,             -- 發生了什麼
+    why        TEXT,                      -- 為什麼值得知道
+    importance INTEGER NOT NULL DEFAULT 1, -- 1~3，3 最重要
+    is_kept    INTEGER NOT NULL DEFAULT 0, -- 卡片也可以釘起來
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cards_brief ON brief_cards(brief_id, importance DESC);
+CREATE INDEX IF NOT EXISTS idx_cards_cat   ON brief_cards(category, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS card_articles (
+    card_id    INTEGER NOT NULL REFERENCES brief_cards(id) ON DELETE CASCADE,
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    PRIMARY KEY (card_id, article_id)
+);
+CREATE INDEX IF NOT EXISTS idx_card_articles_article ON card_articles(article_id);
+
 CREATE TABLE IF NOT EXISTS articles (
     id             INTEGER PRIMARY KEY,
     source_key     TEXT NOT NULL REFERENCES sources(key) ON DELETE CASCADE,
@@ -125,6 +170,12 @@ CREATE TABLE IF NOT EXISTS articles (
     ai_summary     TEXT,
     ai_summary_at  TEXT,
 
+    -- 整理狀態。這是「同一篇不會被 AI 讀第二次」的依據，跟已讀狀態無關：
+    -- 只要送進過整理流程就蓋章，不管它最後有沒有被寫進任何一張卡片。
+    -- （沒被寫進卡片的那些如果不蓋章，下一輪會再被撈出來，再付一次錢。）
+    digested_at     TEXT,
+    digest_brief_id INTEGER,   -- 最後被哪一期吃掉。刻意不設外鍵，見 _migrate()
+
     UNIQUE(source_key, guid)
 );
 
@@ -134,6 +185,8 @@ CREATE INDEX IF NOT EXISTS idx_articles_kept       ON articles(is_kept, publishe
 CREATE INDEX IF NOT EXISTS idx_articles_source     ON articles(source_key, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_extract    ON articles(extract_status);
 CREATE INDEX IF NOT EXISTS idx_articles_url        ON articles(url);
+-- 「還沒整理過的有哪些」是整理台每次開啟都要算的，給它一個索引。
+CREATE INDEX IF NOT EXISTS idx_articles_undigested ON articles(digested_at, category);
 
 CREATE TABLE IF NOT EXISTS notes (
     id         INTEGER PRIMARY KEY,
@@ -196,13 +249,62 @@ CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
 """
 
 
-def init_db() -> None:
+# 舊資料庫要補的東西。key 是升上去之後的版本號。
+#
+# 只放 ALTER TABLE ADD COLUMN。新的「表」不用寫在這裡——SCHEMA 裡全部是
+# CREATE TABLE IF NOT EXISTS，跑一次就補齊了。加欄位沒有這種待遇，所以
+# 只有加欄位需要列在這。
+#
+# digest_brief_id 刻意不帶 REFERENCES：SQLite 的 ALTER TABLE 沒辦法在事後
+# 補一個跟新建資料庫「長得一模一樣」的外鍵約束，留著會讓新舊兩種資料庫的
+# schema 不一致，之後查起問題來很煩。它只是一個「最後被哪一期吃掉」的軟指標，
+# 那一期被刪掉時由 briefs.delete() 自己清乾淨。
+MIGRATIONS: dict[int, list[str]] = {
+    2: [
+        "ALTER TABLE articles ADD COLUMN digested_at TEXT",
+        "ALTER TABLE articles ADD COLUMN digest_brief_id INTEGER",
+    ],
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> list[str]:
+    """把舊資料庫補到現在的 schema。回傳做了哪些事（給啟動訊息用）。
+
+    一定要在 executescript(SCHEMA) 之前跑：SCHEMA 裡的 idx_articles_undigested
+    建在 digested_at 上，欄位還沒補就建索引會直接報錯。
+
+    全新的資料庫在這裡什麼都不會發生（articles 表都還不存在），
+    因為 SCHEMA 已經把欄位寫在建表語句裡了。
+    """
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles'"
+    ).fetchone():
+        return []
+
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(articles)")}
+    done: list[str] = []
+    for target in sorted(MIGRATIONS):
+        if version >= target:
+            continue
+        for stmt in MIGRATIONS[target]:
+            column = stmt.rsplit("ADD COLUMN ", 1)[-1].split()[0]
+            if column in existing:
+                continue
+            conn.execute(stmt)
+            done.append(column)
+    return done
+
+
+def init_db() -> list[str]:
     conn = get_conn()
+    migrated = _migrate(conn)
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
+    return migrated
 
 
 # ---------------------------------------------------------------------------

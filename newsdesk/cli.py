@@ -28,7 +28,9 @@ GREEN, RED, YELLOW, DIM, OFF = (
 
 
 def _setup() -> None:
-    db.init_db()
+    migrated = db.init_db()
+    if migrated:
+        print(f"[資料庫] 升級到 schema v{db.SCHEMA_VERSION}，補上欄位：{'、'.join(migrated)}")
     sources.sync_to_db()
 
 

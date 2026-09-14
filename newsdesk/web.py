@@ -17,7 +17,9 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.json.ensure_ascii = False
 
-    db.init_db()
+    migrated = db.init_db()
+    if migrated:
+        print(f"[資料庫] 升級到 schema v{db.SCHEMA_VERSION}，補上欄位：{'、'.join(migrated)}")
     sync = sources.sync_to_db()
     if sync["added"] or sync["retired"]:
         print(f"[設定] 來源同步：新增 {sync['added']}，停用 {sync['retired']}")
