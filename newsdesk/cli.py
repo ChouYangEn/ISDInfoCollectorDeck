@@ -3,7 +3,8 @@
     python -m newsdesk.cli doctor      逐一測試每個來源，告訴你哪些死了
     python -m newsdesk.cli fetch       抓一輪（給 cron 用，不用開瀏覽器）
     python -m newsdesk.cli stats       看目前存了多少東西
-    python -m newsdesk.cli digest      在終端機印出「我錯過了什麼」
+    python -m newsdesk.cli brief       整理一輪，把沒整理過的壓成主題卡
+    python -m newsdesk.cli cards       在終端機翻整理過的卡片
     python -m newsdesk.cli export      把全部資料倒成 JSON
     python -m newsdesk.cli demo       塞示範資料，先看看介面長怎樣
     python -m newsdesk.cli reindex     重建全文搜尋索引
@@ -16,7 +17,7 @@ import json
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import ai, config, console, db, demo, fetchers, pipeline, sources
+from . import ai, briefs, config, console, db, demo, fetchers, pipeline, sources
 
 # 先把終端機調成能安全輸出 UTF-8（繁體中文版 Windows 的 cp950 主控台
 # 印到 ✓ 之類的字元會直接丟 UnicodeEncodeError 中斷），再取顏色 ——
@@ -117,18 +118,64 @@ def cmd_stats(args) -> int:
     return 0
 
 
-def cmd_digest(args) -> int:
+def cmd_brief(args) -> int:
+    """整理一輪。--dry-run 只印預估，不呼叫 AI、不花錢。"""
     _setup()
-    try:
-        result = ai.build_digest(category=args.category, limit=args.limit)
-    except ai.AIUnavailable as e:
-        print(f"{RED}{e}{OFF}")
-        return 1
+    selection = briefs.select(args.scope, include_digested=args.redo)
+    est = briefs.estimate(selection)
+    if not est["articles"]:
+        print(f"{est['scope_label']}裡沒有還沒整理過的文章。")
+        return 0
+
+    print(f"\n範圍 {est['scope_label']}｜送 {est['articles']} 篇、分 {est['batches']} 批"
+          f"｜估 {YELLOW}${est['est_cost_usd']:.2f}{OFF}｜模型 {est['model']}")
+    if est["deferred"]:
+        print(f"{DIM}另外 {est['deferred']} 篇留到下一輪{OFF}")
+    if est["reused_summaries"]:
+        print(f"{DIM}其中 {est['reused_summaries']} 篇直接用已有的摘要，不重送全文{OFF}")
+    if args.dry_run:
+        print(f"\n{DIM}--dry-run，沒有真的呼叫 AI{OFF}")
+        return 0
+
+    print()
+    result = briefs.build(args.scope, include_digested=args.redo)
     if not result.get("ok"):
-        print(result.get("reason"))
+        print(f"{RED}{result.get('reason')}{OFF}")
         return 1
-    print(f"\n{DIM}讀了 {result['article_count']} 篇未讀｜{result['model']}{OFF}\n")
-    print(result["body"])
+    print(f"{GREEN}整理完了{OFF}：{result['cards']} 張卡，讀了 {result['articles']} 篇，"
+          f"實際花費 ${result['cost_usd']:.4f}（估 ${result['est_cost_usd']:.2f}）")
+    if result["dropped"]:
+        print(f"{DIM}丟掉 {result['dropped']} 張引用不到來源的卡片{OFF}")
+    for e in result["errors"]:
+        print(f"{YELLOW}⚠ {e}{OFF}")
+    return 0
+
+
+def cmd_cards(args) -> int:
+    """在終端機翻整理過的卡片。純查表，不花錢。"""
+    _setup()
+    items = briefs.cards(category=args.category, query=args.query, limit=args.limit)
+    if not items:
+        print("還沒有卡片。先跑 python -m newsdesk.cli brief")
+        return 0
+    last = None
+    for c in items:
+        if c["category"] != last:
+            last = c["category"]
+            print(f"\n{DIM}── {config.CATEGORY_LABELS.get(last, last)} ──{OFF}")
+        mark = {3: f"{RED}▌{OFF}", 2: "▌", 1: f"{DIM}▌{OFF}"}[c["importance"]]
+        print(f"{mark} {c['title']}")
+        print(f"  {DIM}{c['gist']}{OFF}")
+        print(f"  {DIM}來源 {len(c['sources'])} 篇｜{c['scope_label']}{OFF}")
+    return 0
+
+
+def cmd_skip_old(args) -> int:
+    """把舊的未整理文章直接蓋章。不送 AI、不花錢，文章一篇都不刪。"""
+    _setup()
+    n = briefs.skip_older_than(args.days, scope=args.scope)
+    print(f"{n} 篇標成已整理（沒有呼叫 AI，沒有任何費用）")
+    print(f"{DIM}文章本身一篇都沒刪，檯面上照樣搜得到{OFF}")
     return 0
 
 
@@ -143,7 +190,9 @@ def cmd_export(args) -> int:
         "tags": [dict(r) for r in conn.execute(
             """SELECT t.name, at.article_id FROM tags t
                JOIN article_tags at ON at.tag_id=t.id""").fetchall()],
-        "digests": [dict(r) for r in conn.execute("SELECT * FROM digests").fetchall()],
+        "briefs": [dict(r) for r in conn.execute("SELECT * FROM briefs").fetchall()],
+        "brief_cards": [dict(r) for r in conn.execute("SELECT * FROM brief_cards").fetchall()],
+        "card_articles": [dict(r) for r in conn.execute("SELECT * FROM card_articles").fetchall()],
     }
     out = args.out or "newsdesk-export.json"
     with open(out, "w", encoding="utf-8") as f:
@@ -188,10 +237,25 @@ def main(argv=None) -> int:
     p = sub.add_parser("stats", help="看存了多少東西")
     p.set_defaults(func=cmd_stats)
 
-    p = sub.add_parser("digest", help="在終端機印出 AI 簡報")
-    p.add_argument("--category", help="限定某個分類")
+    p = sub.add_parser("brief", help="整理一輪，把沒整理過的文章壓成主題卡")
+    p.add_argument("--scope", default="all", help="all 或某個領域的 key")
+    p.add_argument("--dry-run", action="store_true",
+                   help="只印預估，不呼叫 AI、不花錢")
+    p.add_argument("--redo", action="store_true",
+                   help="連已經整理過的也重讀（預設不會，同一篇只讀一次）")
+    p.set_defaults(func=cmd_brief)
+
+    p = sub.add_parser("cards", help="在終端機翻整理過的卡片")
+    p.add_argument("--category", default=None)
+    p.add_argument("--query", default=None)
     p.add_argument("--limit", type=int, default=60)
-    p.set_defaults(func=cmd_digest)
+    p.set_defaults(func=cmd_cards)
+
+    p = sub.add_parser("skip-old",
+                       help="把 N 天前還沒整理的直接標成已整理（不花錢）")
+    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--scope", default="all")
+    p.set_defaults(func=cmd_skip_old)
 
     p = sub.add_parser("export", help="倒出全部資料成 JSON")
     p.add_argument("--out", help="輸出檔名")
