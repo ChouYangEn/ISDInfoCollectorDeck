@@ -9,7 +9,9 @@
 # 每一筆的欄位：
 #   key        必填，英數與底線，全域唯一，改了等於換一個新來源（舊文章會留著）
 #   name       顯示名稱
-#   category   tech / ai / finance / chips / world / startup / science / gaming
+#   category   tech / science / startup / mind / war /
+#              ai / chips / finance / world / gaming / style
+#              （順序＝分頁順序，定義在 newsdesk/config.py 的 CATEGORIES）
 #   kind       rss | reddit | hackernews | manual
 #              manual 是「書籤」——這個站沒有公開 feed 或內容在付費牆後面，
 #              程式不會去抓它，只在左欄列一列讓你點過去自己看。
@@ -384,7 +386,9 @@ sources:
     lang: en
     note: 多數內容訂閱制，免費 feed 通常只有前幾段
 
-  # --------------------------------------------------- 物理與數學 ----------
+  # --------------------------------------------------- 學術突破 ------------
+  # 原本只有物理與數學。現在擴大成「各領域的重大研究突破」，所以多了幾個
+  # 綜合型的科學新聞站與大學的研究發布。key 沒有改，舊文章都還在。
   - key: quanta
     name: Quanta Magazine
     category: science
@@ -444,6 +448,49 @@ sources:
     kind: rss
     url: https://www.newscientist.com/subject/physics/feed/
     home_url: https://www.newscientist.com/subject/physics/
+    lang: en
+
+
+  - key: sciencedaily
+    name: ScienceDaily
+    category: science
+    kind: rss
+    url: https://www.sciencedaily.com/rss/top/science.xml
+    home_url: https://www.sciencedaily.com/
+    lang: en
+    note: 各領域研究的每日彙整，量大，是「學術突破」的主力來源
+
+  - key: science_news
+    name: Science 期刊新聞
+    category: science
+    kind: rss
+    url: https://www.science.org/rss/news_current.xml
+    home_url: https://www.science.org/news
+    lang: en
+
+  - key: sciam
+    name: Scientific American
+    category: science
+    kind: rss
+    url: https://www.scientificamerican.com/platform/syndication/rss/
+    home_url: https://www.scientificamerican.com/
+    lang: en
+
+  - key: mit_news
+    name: MIT News
+    category: science
+    kind: rss
+    url: https://news.mit.edu/rss/feed
+    home_url: https://news.mit.edu/
+    lang: en
+    note: 大學自己發的研究成果稿，通常比媒體轉述早、也比較準
+
+  - key: nautilus
+    name: Nautilus
+    category: science
+    kind: rss
+    url: https://nautil.us/feed/
+    home_url: https://nautil.us/
     lang: en
 
   # -------------------------------------------------------- 遊戲產業 -------
@@ -509,3 +556,266 @@ sources:
     kind: manual
     url: https://steam250.com/
     lang: en
+
+  # ------------------------------------------------------ 心智與人生 -------
+  # 幸福研究、心理學實證、思維方法、頂尖高校的社會調查、創業家怎麼想事情。
+  # 這一類的共同點是「不會過期」——晚三天讀沒有任何損失，所以放心讓它累積。
+
+  - key: harvard_gazette
+    name: Harvard Gazette
+    category: mind
+    kind: rss
+    url: https://news.harvard.edu/gazette/feed/
+    home_url: https://news.harvard.edu/gazette/
+    lang: en
+    note: 哈佛的研究報導，追蹤八十幾年的成人發展（幸福）研究就是從這裡出來的
+
+  - key: greatergood
+    name: Greater Good（UC Berkeley）
+    category: mind
+    kind: rss
+    url: https://greatergood.berkeley.edu/rss
+    home_url: https://greatergood.berkeley.edu/
+    lang: en
+    note: 柏克萊的幸福科學中心，把心理學研究翻成可以實踐的東西
+
+  - key: aps_psych
+    name: 美國心理科學學會 APS
+    category: mind
+    kind: rss
+    url: https://www.psychologicalscience.org/feed
+    home_url: https://www.psychologicalscience.org/
+    lang: en
+
+  - key: psyche
+    name: Psyche
+    category: mind
+    kind: rss
+    url: https://psyche.co/feed
+    home_url: https://psyche.co/
+    lang: en
+
+  - key: aeon
+    name: Aeon
+    category: mind
+    kind: rss
+    url: https://aeon.co/feed.rss
+    home_url: https://aeon.co/
+    lang: en
+
+  - key: fs_blog
+    name: Farnam Street
+    category: mind
+    kind: rss
+    url: https://fs.blog/feed/
+    home_url: https://fs.blog/
+    lang: en
+    note: 心智模型與決策方法
+
+  - key: wharton_knowledge
+    name: Knowledge at Wharton
+    category: mind
+    kind: rss
+    url: https://knowledge.wharton.upenn.edu/feed/
+    home_url: https://knowledge.wharton.upenn.edu/
+    lang: en
+    note: 華頓商學院的研究與訪談，格局／視野那一塊
+
+  - key: acx
+    name: Astral Codex Ten
+    category: mind
+    kind: rss
+    url: https://www.astralcodexten.com/feed
+    home_url: https://www.astralcodexten.com/
+    lang: en
+
+  - key: marginalian
+    name: The Marginalian
+    category: mind
+    kind: rss
+    url: https://www.themarginalian.org/feed/
+    home_url: https://www.themarginalian.org/
+    lang: en
+
+  # -------------------------------------------------------- 戰爭快訊 -------
+  # 跟「國際快訊」分開的理由：國際快訊是整個世界在發生什麼，這一類只看武裝
+  # 衝突本身——前線、裝備、軍工、戰略分析。中東的即時新聞由國際快訊那邊的
+  # Al Jazeera 與 BBC 覆蓋，這裡不重複放同一支 feed。
+
+  - key: ukrinform
+    name: Ukrinform（烏克蘭國家通訊社．英文）
+    category: war
+    kind: rss
+    url: https://www.ukrinform.net/rss/block-lastnews
+    home_url: https://www.ukrinform.net/
+    lang: en
+    note: 更新很快，是「快訊」的主力
+
+  - key: kyivpost
+    name: Kyiv Post
+    category: war
+    kind: rss
+    url: https://www.kyivpost.com/feed
+    home_url: https://www.kyivpost.com/
+    lang: en
+
+  - key: twz
+    name: The War Zone
+    category: war
+    kind: rss
+    url: https://www.twz.com/feed
+    home_url: https://www.twz.com/
+    lang: en
+    note: 裝備與作戰層面寫得最細的一家
+
+  - key: wotr
+    name: War on the Rocks
+    category: war
+    kind: rss
+    url: https://warontherocks.com/feed/
+    home_url: https://warontherocks.com/
+    lang: en
+    note: 分析而不是快訊，文章長但值得
+
+  - key: lowy_interpreter
+    name: Lowy Interpreter
+    category: war
+    kind: rss
+    url: https://www.lowyinstitute.org/the-interpreter/rss.xml
+    home_url: https://www.lowyinstitute.org/the-interpreter
+    lang: en
+    note: 澳洲智庫，亞太與台海視角，這是其他幾家最缺的角度
+
+  - key: defenseone
+    name: Defense One
+    category: war
+    kind: rss
+    url: https://www.defenseone.com/rss/all/
+    home_url: https://www.defenseone.com/
+    lang: en
+
+  - key: bellingcat
+    name: Bellingcat
+    category: war
+    kind: rss
+    url: https://www.bellingcat.com/feed/
+    home_url: https://www.bellingcat.com/
+    lang: en
+    note: 公開來源情報查證，產量低但每篇都有料
+
+  - key: isw_manual
+    name: 戰爭研究所 ISW（擋爬蟲，手動看）
+    category: war
+    kind: manual
+    url: https://www.understandingwar.org/publications
+    lang: en
+    note: 每日戰況評估是這領域的標竿，但 feed 與網站都回 403，只能自己點開
+
+  # ------------------------------------------------------ 穿搭與美妝 -------
+  # 你說的重點是「平價」跟「自己看起來整潔乾淨」，不是時裝週。所以選的是
+  # 實穿建議與有實證基礎的保養，貴的訂製西裝那一派刻意沒放。
+  #
+  # 韓國街頭穿搭的現況要說清楚：那些內容幾乎都在 Instagram 與 Naver，
+  # 這兩個平台抓不到（理由見 README 的「Discord / Threads / IG」那一節）。
+  # 所以韓系這塊由 r/AsianBeauty（韓妝與保養）＋ Musinsa 書籤來補。
+
+  - key: dappered
+    name: Dappered（平價男裝）
+    category: style
+    kind: rss
+    url: https://dappered.com/feed/
+    home_url: https://dappered.com/
+    lang: en
+    note: 整個站的主題就是「便宜但看起來不便宜」
+
+  - key: whowhatwear
+    name: Who What Wear
+    category: style
+    kind: rss
+    url: https://www.whowhatwear.com/rss
+    home_url: https://www.whowhatwear.com/
+    lang: en
+
+  - key: allure
+    name: Allure
+    category: style
+    kind: rss
+    url: https://www.allure.com/feed/rss
+    home_url: https://www.allure.com/
+    lang: en
+
+  - key: labmuffin
+    name: Lab Muffin Beauty Science
+    category: style
+    kind: rss
+    url: https://labmuffin.com/feed/
+    home_url: https://labmuffin.com/
+    lang: en
+    note: 化學背景的保養科普，產量低（幾週一篇），但可以擋掉一堆業配
+
+  - key: r_asianbeauty
+    name: r/AsianBeauty
+    category: style
+    kind: reddit
+    url: AsianBeauty
+    lang: en
+    full_text: false
+    note: 韓妝與韓系保養的討論集中地
+
+  - key: musinsa_manual
+    name: Musinsa 무신사（韓國平價服飾，手動看）
+    category: style
+    kind: manual
+    url: https://www.musinsa.com/
+    lang: ko
+    note: 韓國最大的平價服飾平台，沒有 feed，想看穿搭趨勢直接點進去逛
+
+  # 下面這幾個預設關掉。不是因為壞掉，是因為每多一個 subreddit，整輪抓取就
+  # 多等十幾秒，而且更容易讓所有 Reddit 來源一起吃 429（見 fetchers/reddit.py）。
+  # 挑跟你有關的那個打開就好，不要全部一起開。
+  - key: r_frugalmalefashion
+    name: r/frugalmalefashion（平價男裝特價）
+    category: style
+    kind: reddit
+    url: frugalmalefashion
+    lang: en
+    enabled: false
+    full_text: false
+
+  - key: r_koreanfashion
+    name: r/koreanfashion（韓系穿搭）
+    category: style
+    kind: reddit
+    url: koreanfashion
+    lang: en
+    enabled: false
+    full_text: false
+    note: 版存在而且抓得到，但很冷清，實測近一週的熱門是 0 篇。想要韓系穿搭
+      這是唯一抓得到的來源，只是別期待它每天有東西
+
+  - key: r_malefashionadvice
+    name: r/malefashionadvice
+    category: style
+    kind: reddit
+    url: malefashionadvice
+    lang: en
+    enabled: false
+    full_text: false
+
+  - key: r_femalefashionadvice
+    name: r/femalefashionadvice
+    category: style
+    kind: reddit
+    url: femalefashionadvice
+    lang: en
+    enabled: false
+    full_text: false
+
+  - key: r_skincareaddiction
+    name: r/SkincareAddiction
+    category: style
+    kind: reddit
+    url: SkincareAddiction
+    lang: en
+    enabled: false
+    full_text: false
