@@ -201,14 +201,14 @@ sources:
     lang: zh-TW
 
   - key: businessweekly
-    name: 商周財富網
+    name: 商周財富網（已無 feed，手動看）
     category: finance
-    kind: rss
-    url: https://www.businessweekly.com.tw/feedsec.aspx?feedid=10&channelid=15
-    home_url: https://www.businessweekly.com.tw/channel/wealth/
+    kind: manual
+    url: https://www.businessweekly.com.tw/channel/wealth/
     lang: zh-TW
-    note: /rss/ 是一頁 HTML 目錄不是 feed。feedid 1/2/5/6 是月刊出刊目錄，
-      更新很慢；10 才是每天更新的財富網文章。
+    note: 原本的 feedsec.aspx?feedid=10 在 2026-09 前後失效了。整站改成 SPA，
+      /feed、/rss、/rss.xml、/Rss/Index 全部回同一份 index.html，首頁也沒有
+      <link rel=alternate> 可以自動發現。逐條試過沒有活的 feed，降成書籤。
 
   - key: cw
     name: 天下雜誌（無公開 feed，手動看）
