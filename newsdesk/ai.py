@@ -12,6 +12,8 @@ NEWSDESK_AI_AUTH=off 時，這兩個功能會回一個明確的「用不了」�
 
 from __future__ import annotations
 
+import json
+
 from . import config, db
 from .vendor import claude_subscription as cs
 
@@ -30,28 +32,37 @@ def available() -> bool:
     return True
 
 
-def _call(prompt: str, *, system: str | None = None, max_budget_usd: float | None = None) -> str:
-    if not available():
-        if config.AI_ENABLED:
-            raise AIUnavailable(
-                "找不到官方 Claude Code 執行檔。先安裝並登入："
-                "irm https://claude.ai/install.ps1 | iex，再執行 `claude` 登入。"
-            )
+def _guard() -> None:
+    """AI 用不了的時候丟一個講得清楚的錯，而不是靜靜壞掉。"""
+    if available():
+        return
+    if config.AI_ENABLED:
         raise AIUnavailable(
-            "AI 功能已關閉（NEWSDESK_AI_AUTH=off）。要開啟就設成 subscription"
-            "（用 Claude Code 訂閱）或 apikey（用 ANTHROPIC_API_KEY 按量計費），再重開程式。"
+            "找不到官方 Claude Code 執行檔。先安裝並登入："
+            "irm https://claude.ai/install.ps1 | iex，再執行 `claude` 登入。"
         )
+    raise AIUnavailable(
+        "AI 功能已關閉（NEWSDESK_AI_AUTH=off）。要開啟就設成 subscription"
+        "（用 Claude Code 訂閱）或 apikey（用 ANTHROPIC_API_KEY 按量計費），再重開程式。"
+    )
 
+
+def _invoke(prompt: str, *, system: str | None, max_budget_usd: float | None,
+            json_schema: dict | None = None, timeout: int = 300):
+    _guard()
     kwargs: dict = {
         "model": config.AI_MODEL,
         "auth": config.AI_AUTH,
         "max_budget_usd": max_budget_usd if max_budget_usd is not None else config.AI_MAX_BUDGET_USD,
+        "timeout": timeout,
     }
     if system:
         kwargs["system"] = system
+    if json_schema is not None:
+        kwargs["json_schema"] = json_schema
 
     try:
-        result = cs.ask(prompt, **kwargs)
+        return cs.ask(prompt, **kwargs)
     except cs.ClaudeNotFoundError as e:
         raise AIUnavailable(f"找不到官方 Claude Code 執行檔：{e}") from e
     except cs.ClaudeAuthError as e:
@@ -59,9 +70,36 @@ def _call(prompt: str, *, system: str | None = None, max_budget_usd: float | Non
     except cs.ClaudeError as e:
         raise AIUnavailable(f"呼叫 Claude 失敗：{e}") from e
 
+
+def call_text(prompt: str, *, system: str | None = None,
+          max_budget_usd: float | None = None) -> str:
+    result = _invoke(prompt, system=system, max_budget_usd=max_budget_usd)
     if not result.text.strip():
         raise AIUnavailable("Claude 回了空的內容")
     return result.text.strip()
+
+
+def call_json(prompt: str, *, system: str | None = None, schema: dict,
+              max_budget_usd: float | None = None,
+              timeout: int = 300) -> tuple[object, float, str]:
+    """要 Claude 照 schema 吐結構化資料。回傳 (資料, 花費美金, 實際用的模型)。
+
+    整理台用這個而不是純文字，是為了「引用」這件事：卡片必須附上它依據的
+    文章編號，程式才驗證得了。純文字回來還要自己解析，AI 也比較容易偷懶不附。
+    """
+    result = _invoke(prompt, system=system, max_budget_usd=max_budget_usd,
+                     json_schema=schema, timeout=timeout)
+    try:
+        data = result.data
+    except ValueError as e:
+        raise AIUnavailable(f"Claude 回的不是合法 JSON：{e}") from e
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except json.JSONDecodeError as e:
+            raise AIUnavailable(f"Claude 回的不是合法 JSON：{e}") from e
+    cost = float(getattr(result, "cost_usd", 0.0) or 0.0)
+    return data, cost, getattr(result, "model", config.AI_MODEL) or config.AI_MODEL
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +166,7 @@ def build_digest(category: str | None = None, limit: int = 60,
         "編號要用上面給你的那個編號。"
     )
 
-    body = _call(prompt, system=DIGEST_SYSTEM)
+    body = call_text(prompt, system=DIGEST_SYSTEM)
 
     record = {
         "ok": True,
@@ -198,7 +236,7 @@ def summarize_article(article_id: int, force: bool = False) -> dict:
         "用繁體中文寫 120 字以內的摘要。只講這篇實際說了什麼，"
         "包含關鍵數字與名字。不要寫「這篇文章討論了…」這種開場，直接講結論。"
     )
-    summary = _call(prompt, max_budget_usd=0.15)
+    summary = call_text(prompt, max_budget_usd=0.15)
 
     with db.tx() as conn2:
         conn2.execute(
@@ -251,5 +289,5 @@ def synthesize(question: str, *, limit: int = 40) -> dict:
         "用繁體中文回答。引用時標上 #編號。"
         "如果材料不足以回答，直接說哪裡不足、還缺什麼樣的資料，不要硬湊。"
     )
-    body = _call(prompt, system=DIGEST_SYSTEM)
+    body = call_text(prompt, system=DIGEST_SYSTEM)
     return {"ok": True, "body": body, "source_count": len(rows), "model": config.AI_MODEL}
