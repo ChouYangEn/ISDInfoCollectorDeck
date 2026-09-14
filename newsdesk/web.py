@@ -290,21 +290,6 @@ def _register_routes(app: Flask) -> None:
         return jsonify(state)
 
     # ---------------------------------------------------------------- AI --
-    @app.post("/api/digest")
-    def api_digest():
-        payload = request.json or {}
-        category = payload.get("category")
-        try:
-            result = ai.build_digest(category=category,
-                                     limit=int(payload.get("limit", 60)))
-        except ai.AIUnavailable as e:
-            return jsonify({"ok": False, "reason": str(e)}), 503
-        return jsonify(result)
-
-    @app.get("/api/digest/latest")
-    def api_digest_latest():
-        return jsonify(ai.latest_digest(request.args.get("category")) or {})
-
     @app.post("/api/articles/<int:article_id>/summarize")
     def api_summarize(article_id: int):
         try:

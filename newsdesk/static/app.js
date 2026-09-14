@@ -111,11 +111,6 @@ async function boot() {
   renderTags(data.tags);
   renderFetchStatus(data.last_fetch_at, data.auto_fetch_minutes);
 
-  if (!window.NEWSDESK.aiEnabled) {
-    $('#digest-btn').disabled = true;
-    $('#digest-btn').title = '要設定 ANTHROPIC_API_KEY 才能用';
-  }
-
   await loadList({ reset: true });
   await loadRecentNotes();
 
@@ -574,44 +569,6 @@ function startPolling() {
 
 /* ---------------------------------------------------------------- AI --- */
 
-async function buildDigest() {
-  const btn = $('#digest-btn');
-  btn.disabled = true;
-  btn.textContent = '整理中';
-  $('#digest').hidden = false;
-  $('#digest-title').textContent = '簡報';
-  $('#digest-body').innerHTML = '<p>正在讀那些你還沒讀的東西，大概要半分鐘。</p>';
-
-  try {
-    const res = await api('/api/digest', {
-      method: 'POST',
-      body: { category: state.category === 'all' ? null : state.category },
-    });
-    if (!res.ok) {
-      $('#digest-body').innerHTML = `<p>${esc(res.reason)}</p>`;
-    } else {
-      $('#digest-title').textContent = `簡報：讀了 ${res.article_count} 篇未讀`;
-      $('#digest-body').innerHTML = renderDigestBody(res.body);
-    }
-  } catch (e) {
-    $('#digest-body').innerHTML = `<p>整理失敗：${esc(e.message)}</p>`;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '整理成簡報';
-  }
-}
-
-/** 把 **粗體** 轉出來，並讓 #編號 可以點擊跳到那篇。 */
-function renderDigestBody(text) {
-  return esc(text)
-    .split(/\n{2,}/)
-    .map((p) => `<p>${p
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/#(\d+)/g, '<span class="ref" data-goto="$1">#$1</span>')
-      .replace(/\n/g, '<br>')}</p>`)
-    .join('');
-}
-
 async function summarizeCurrent() {
   if (!state.article) return;
   const btn = $('#summarize-btn');
@@ -701,7 +658,6 @@ function syncCounts(totals, counts) {
 async function changeScope(mutate) {
   mutate();
   closeArticle({ restoreScroll: false });
-  $('#digest').hidden = true;
   await loadList({ reset: true });
 }
 
@@ -791,8 +747,6 @@ function wire() {
   });
 
   // AI
-  $('#digest-btn').addEventListener('click', buildDigest);
-  $('#digest-close').addEventListener('click', () => { $('#digest').hidden = true; });
   $('#summarize-btn').addEventListener('click', summarizeCurrent);
 
   // 簡報 / 最近筆記裡的 #編號 跳轉

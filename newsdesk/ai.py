@@ -1,7 +1,12 @@
-"""呼叫 Claude 做兩件事：
+"""呼叫 Claude 的傳輸層，加上兩個單篇層級的功能。
 
-1. digest()    「我這幾天沒看，到底發生了什麼」——把未讀的東西整理成一段話。
-2. summarize() 單篇文章的重點摘要，存回資料庫，之後不用重算。
+    call_text() / call_json()   怎麼呼叫 Claude。整理台（briefs.py）也走這裡。
+    summarize_article()         單篇摘要，存回資料庫，之後不用重算。
+    synthesize()                拿你保留過、寫過筆記的文章回答你提的問題。
+
+「把一批文章整理成重點」這件事搬去 briefs.py 了。舊的 build_digest() 每次都
+撈全部未讀重送一遍，同一篇只要你沒手動標已讀就會一輪一輪重複付錢；
+整理台改成只吃沒整理過的，而且讀過就蓋章。
 
 呼叫方式是透過官方 Claude Code CLI（newsdesk/vendor/claude_subscription.py，
 vendor 自 ClaudeLogin 專案），預設用「訂閱額度」而非另外申請、按量計費的
@@ -103,111 +108,6 @@ def call_json(prompt: str, *, system: str | None = None, schema: dict,
 
 
 # ---------------------------------------------------------------------------
-# 錯過了什麼
-# ---------------------------------------------------------------------------
-
-DIGEST_SYSTEM = (
-    "你在幫一位台灣的獨立開發者兼投資人整理他訂閱的資訊。他關心科技、AI、"
-    "半導體、金融、國際局勢、創業與遊戲產業，而且會跨領域找關聯。"
-    "你的工作不是複述標題，是告訴他「這批東西裡真正重要的是什麼」。"
-    "用繁體中文、台灣用語。不要客套開場白，直接進入內容。"
-)
-
-
-def build_digest(category: str | None = None, limit: int = 60,
-                 save: bool = True) -> dict:
-    """把未讀文章整理成一段簡報。"""
-    conn = db.get_conn()
-    where = ["a.is_read = 0", "a.is_hidden = 0"]
-    params: list = []
-    if category and category != "all":
-        where.append("a.category = ?")
-        params.append(category)
-
-    rows = conn.execute(
-        f"""SELECT a.id, a.title, a.category, a.published_at, a.feed_summary,
-                   a.content_text, a.score, s.name AS source_name
-            FROM articles a JOIN sources s ON s.key = a.source_key
-            WHERE {' AND '.join(where)}
-            ORDER BY (a.published_at IS NULL), a.published_at DESC
-            LIMIT ?""",
-        params + [limit],
-    ).fetchall()
-
-    if not rows:
-        return {"ok": False, "reason": "沒有未讀的文章可以整理。"}
-
-    lines = []
-    for r in rows:
-        blurb = (r["content_text"] or r["feed_summary"] or "")[:400]
-        cat = config.CATEGORY_LABELS.get(r["category"], r["category"])
-        score = f" [{r['score']}分]" if r["score"] else ""
-        lines.append(
-            f"- #{r['id']} 〔{cat}／{r['source_name']}{score}〕{r['title']}\n  {blurb}"
-        )
-
-    covers_from = min((r["published_at"] for r in rows if r["published_at"]), default=None)
-    covers_to = max((r["published_at"] for r in rows if r["published_at"]), default=None)
-    scope = config.CATEGORY_LABELS.get(category, "全部領域") if category and category != "all" else "全部領域"
-
-    prompt = (
-        f"以下是 {len(rows)} 篇他還沒讀的文章（範圍：{scope}）。\n\n"
-        f"{chr(10).join(lines)}\n\n"
-        "請寫一份簡報，結構如下，總長度控制在 600 字以內：\n\n"
-        "**這批東西的重點**\n"
-        "三到五句話講完這段期間最值得知道的事。有具體數字、公司名、"
-        "法案名就寫出來，不要寫「多家公司」這種空話。\n\n"
-        "**跨領域的訊號**\n"
-        "如果不同分類的文章之間有關聯（例如半導體的動作影響到某個 AI 產品、"
-        "某個政策影響到遊戲產業），指出來。沒有明顯關聯就寫「這批沒看到明顯的跨領域關聯」，"
-        "不要硬掰。\n\n"
-        "**建議優先讀**\n"
-        "列出 3 到 5 篇最該花時間讀的，格式是「#編號 標題 — 一句話說為什麼」。"
-        "編號要用上面給你的那個編號。"
-    )
-
-    body = call_text(prompt, system=DIGEST_SYSTEM)
-
-    record = {
-        "ok": True,
-        "body": body,
-        "article_count": len(rows),
-        "category": category,
-        "covers_from": covers_from,
-        "covers_to": covers_to,
-        "model": config.AI_MODEL,
-        "created_at": db.now_iso(),
-    }
-
-    if save:
-        with db.tx() as conn2:
-            cur = conn2.execute(
-                """INSERT INTO digests(category, covers_from, covers_to,
-                       article_count, body, model, created_at)
-                   VALUES (?,?,?,?,?,?,?)""",
-                (category, covers_from, covers_to, len(rows), body,
-                 config.AI_MODEL, record["created_at"]),
-            )
-            record["id"] = cur.lastrowid
-
-    return record
-
-
-def latest_digest(category: str | None = None) -> dict | None:
-    conn = db.get_conn()
-    if category and category != "all":
-        row = conn.execute(
-            "SELECT * FROM digests WHERE category=? ORDER BY created_at DESC LIMIT 1",
-            (category,),
-        ).fetchone()
-    else:
-        row = conn.execute(
-            "SELECT * FROM digests WHERE category IS NULL ORDER BY created_at DESC LIMIT 1"
-        ).fetchone()
-    return dict(row) if row else None
-
-
-# ---------------------------------------------------------------------------
 # 單篇摘要
 # ---------------------------------------------------------------------------
 
@@ -244,6 +144,14 @@ def summarize_article(article_id: int, force: bool = False) -> dict:
             (summary, db.now_iso(), article_id),
         )
     return {"ok": True, "summary": summary, "cached": False}
+
+
+READER_SYSTEM = (
+    "你在幫一位台灣的獨立開發者整理他訂閱的資訊。他關心科技、學術突破、創業、"
+    "人生與心理、戰爭局勢、AI、半導體、金融與遊戲產業，而且會跨領域找關聯。"
+    "你的工作不是複述標題，是告訴他「這裡面真正重要的是什麼」。"
+    "用繁體中文、台灣用語。不要客套開場白，直接進入內容。"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -289,5 +197,5 @@ def synthesize(question: str, *, limit: int = 40) -> dict:
         "用繁體中文回答。引用時標上 #編號。"
         "如果材料不足以回答，直接說哪裡不足、還缺什麼樣的資料，不要硬湊。"
     )
-    body = call_text(prompt, system=DIGEST_SYSTEM)
+    body = call_text(prompt, system=READER_SYSTEM)
     return {"ok": True, "body": body, "source_count": len(rows), "model": config.AI_MODEL}
