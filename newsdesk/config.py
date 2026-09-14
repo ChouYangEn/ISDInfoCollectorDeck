@@ -91,6 +91,18 @@ USER_AGENT = os.environ.get(
     "newsdesk/1.0 (personal reading archive; single user; contact: local)",
 )
 
+# --- 整理台 ---
+# 「整理」會花錢，所以省錢的邏輯全部放在程式這一側，AI 只拿到篩過的東西。
+# 每個領域一次最多送幾篇。挑的依據是權重（保留／評分／筆記／未讀／熱度／新鮮度），
+# 不是單純照時間。設大一點涵蓋更完整，但每一輪都更貴。
+BRIEF_PER_CATEGORY = int(os.environ.get("NEWSDESK_BRIEF_PER_CATEGORY", "25"))
+# 每篇文章送多少字給 AI。整篇全文丟過去沒有必要——判斷「這件事是什麼、
+# 重不重要」通常前幾段就夠了。已經有 ai_summary 的會直接用摘要，不吃這個上限。
+BRIEF_SNIPPET_CHARS = int(os.environ.get("NEWSDESK_BRIEF_SNIPPET_CHARS", "600"))
+# 一批最多幾個字元，以及最多分幾批。超過批數上限的那些這輪不送，留到下一輪。
+BRIEF_BATCH_CHARS = int(os.environ.get("NEWSDESK_BRIEF_BATCH_CHARS", "40000"))
+BRIEF_MAX_BATCHES = int(os.environ.get("NEWSDESK_BRIEF_MAX_BATCHES", "4"))
+
 # --- 選用整合 ---
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
 
