@@ -173,6 +173,10 @@ def cmd_cards(args) -> int:
 def cmd_skip_old(args) -> int:
     """把舊的未整理文章直接蓋章。不送 AI、不花錢，文章一篇都不刪。"""
     _setup()
+    n = briefs.skip_older_than(args.days, scope=args.scope, dry_run=True)
+    print(f"{args.days} 天前還沒整理的有 {n} 篇")
+    if args.dry_run or not n:
+        return 0
     n = briefs.skip_older_than(args.days, scope=args.scope)
     print(f"{n} 篇標成已整理（沒有呼叫 AI，沒有任何費用）")
     print(f"{DIM}文章本身一篇都沒刪，檯面上照樣搜得到{OFF}")
@@ -253,8 +257,9 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("skip-old",
                        help="把 N 天前還沒整理的直接標成已整理（不花錢）")
-    p.add_argument("--days", type=int, default=30)
+    p.add_argument("--days", type=int, default=5)
     p.add_argument("--scope", default="all")
+    p.add_argument("--dry-run", action="store_true", help="只看會影響幾篇，不寫入")
     p.set_defaults(func=cmd_skip_old)
 
     p = sub.add_parser("export", help="倒出全部資料成 JSON")

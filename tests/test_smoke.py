@@ -251,6 +251,9 @@ def main() -> int:
     n_skipped = briefs.skip_older_than(3650)
     check("skip-old 不會誤傷太新的文章", n_skipped == 0,
           f"(誤蓋了 {n_skipped} 篇)")
+    check("skip-old 的預覽不會真的寫入",
+          briefs.skip_older_than(1, dry_run=True) == 3
+          and len(briefs.select("all").picks) == 3)
     check("skip-old 會蓋掉夠舊的", briefs.skip_older_than(1) == 3)
     check("skip-old 之後未整理歸零", sum(briefs.undigested_counts().values()) == 0)
     with db.tx() as conn:

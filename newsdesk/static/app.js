@@ -1166,11 +1166,26 @@ function pollBrief() {
   }, 2000);
 }
 
+/** 對舊的那一段宣告破產。蓋章沒有還原鈕，所以先問「會影響幾篇」再確認。 */
 async function skipOld() {
-  const days = Number(prompt('幾天前的未整理文章要直接標成已整理？\n\n'
-    + '（不會送給 AI、不花錢，文章一篇都不會刪，檯面上照樣搜得到。\n'
-    + '這是用來清掉第一次使用時累積下來的舊帳。）', '30'));
+  const days = Number(prompt(
+    '幾天前的未整理文章要直接標成已整理？\n\n'
+    + '不會送給 AI、不花錢，文章一篇都不會刪，檯面上照樣搜得到，\n'
+    + '只是不會再被送去整理。\n\n'
+    + '來源開滿之後每天會進來兩三千篇，一輪整理只吃兩百篇，\n'
+    + '所以超過幾天的本來就永遠不會被選到。', '5'));
   if (!days || days < 1) return;
+
+  const preview = await api('/api/briefs/skip-old', {
+    method: 'POST', body: { days, scope: bench.scope, dry_run: true },
+  });
+  if (!preview.skipped) {
+    toast(`${days} 天前沒有還沒整理的文章`);
+    return;
+  }
+  if (!confirm(`這會把 ${preview.skipped} 篇標成已整理，之後不會再被送去整理。\n`
+               + '文章本身不會刪。這個動作沒有還原鈕。\n\n要繼續嗎？')) return;
+
   const res = await api('/api/briefs/skip-old',
                         { method: 'POST', body: { days, scope: bench.scope } });
   toast(`${res.skipped} 篇標成已整理，沒有花任何費用`);

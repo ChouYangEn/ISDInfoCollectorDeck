@@ -269,8 +269,11 @@ def _register_routes(app: Flask) -> None:
             return jsonify({"error": "days 要是一個數字"}), 400
         if days < 1:
             return jsonify({"error": "days 至少要是 1，不然會把今天抓的也蓋掉"}), 400
-        n = briefs.skip_older_than(days, scope=payload.get("scope") or "all")
-        return jsonify({"skipped": n, "undigested": briefs.undigested_counts()})
+        dry_run = bool(payload.get("dry_run"))
+        n = briefs.skip_older_than(days, scope=payload.get("scope") or "all",
+                                   dry_run=dry_run)
+        return jsonify({"skipped": n, "dry_run": dry_run,
+                        "undigested": briefs.undigested_counts()})
 
     @app.get("/api/brief-cards")
     def api_brief_cards():
