@@ -95,15 +95,24 @@ USER_AGENT = os.environ.get(
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
 
 # 分類的顯示名稱與排序。要加分類就改這裡，順序就是分頁順序。
+#
+# 前五個是刻意排在前面的：這幾類是「就算沒時間也想知道」的東西，
+# 分頁順序＝注意力順序，整理台的卡片也照這個順序分組。
+# key 一旦用過就不要改（改了等於換一個新分類，舊文章會對不上）；
+# 顯示名稱隨時可以改，例如 science 原本叫「物理與數學」，
+# 現在擴大成整個學術圈的重大突破，就只改 label、不動 key。
 CATEGORIES = [
-    {"key": "tech", "label": "科技"},
-    {"key": "ai", "label": "AI 發展"},
-    {"key": "finance", "label": "金融財經"},
-    {"key": "chips", "label": "半導體"},
-    {"key": "world", "label": "國際快訊"},
+    {"key": "tech", "label": "科技新知"},
+    {"key": "science", "label": "學術突破"},
     {"key": "startup", "label": "創業思維"},
-    {"key": "science", "label": "物理與數學"},
+    {"key": "mind", "label": "心智與人生"},
+    {"key": "war", "label": "戰爭快訊"},
+    {"key": "ai", "label": "AI 發展"},
+    {"key": "chips", "label": "半導體"},
+    {"key": "finance", "label": "金融財經"},
+    {"key": "world", "label": "國際快訊"},
     {"key": "gaming", "label": "遊戲產業"},
+    {"key": "style", "label": "穿搭與美妝"},
 ]
 CATEGORY_LABELS = {c["key"]: c["label"] for c in CATEGORIES}
 
