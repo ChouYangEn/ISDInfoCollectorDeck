@@ -8,6 +8,8 @@
    出來的。給你三十秒內掌握「最近到底發生了什麼」。
 2. **檯面** —— 一篇一篇讀的介面。搜尋、篩選、封存全文、寫筆記、貼標籤。
 
+不想打開也可以：**每天早上 06:30 會自動推一則簡報到 Telegram**（見「每日簡報」）。
+
 跟 RSS 閱讀器最大的差別有兩個：
 
 **它會把整篇文章的正文抓下來存進你的硬碟。** 連結會失效、文章會下架、網站
@@ -442,6 +444,43 @@ python run.py
 
 ---
 
+## 每日簡報（Telegram）
+
+每天早上推一則簡報到 Telegram，不用打開任何東西。一則五段，名額固定：
+
+| 段落 | 份量 | 內容 |
+|---|---|---|
+| 成長・導讀 | 2 篇 | 3 個重點＋一個「問自己」，讓你決定要不要讀全文 |
+| 大事 | 最多 4 件 | 發生什麼 → 對你的影響。只寫得出「知道就好」的自動降成快訊 |
+| 快訊 | 最多 5 則 | 一句話；另外把 arXiv 論文歸納成「最近在研究哪幾類」 |
+| 探索 | 1 則 | 刻意挑你平常不會點的，避免越推越窄 |
+
+**怎麼挑的：** 先把過去一天的全部標題（成長類是一週）一次交給 Claude 分段挑選，
+再只讀挑中那幾篇的內文寫稿。AI 只能引用真的存在的文章編號，指不到的一律丟掉。
+推過的不會再推（成長類 30 天、其他 3 天）。
+
+**興趣檔：** `data/profile.md`，一頁文字寫你要什麼、不要什麼。每次都會讀，隨時可以改；
+不進版控。沒有這個檔就用程式裡的通用版。
+
+**Telegram：** `.env` 沒填 `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID` 的話，會自動讀旁邊
+`MyFirstTelegramClawBot` 的 `config.json`，跟 CloudServicesPlatform 同一個做法。情報桌
+只送不收，不會跟 ClawBot 搶訊息。
+
+**AI：** 走本機 Claude Code 的訂閱（見「AI 功能」），模型固定 `claude-sonnet-5`。
+一則約 US$0.23 的等值額度（2026-09 實測）。
+
+```powershell
+python -m newsdesk.cli daily --dry-run   # 先看看今天會長怎樣：只印出來，不送、不記錄
+python -m newsdesk.cli daily             # 真的送出
+python -m newsdesk.cli telegram-check    # 確認 bot 與 chat id（不會送訊息）
+.\scripts\schedule.ps1 -Job daily        # 排成每天 06:30 自動跑（-At 07:15 改時間）
+```
+
+每天的簡報也存一份在 `data/daily/YYYY-MM-DD.txt`，排程的輸出在 `data/daily.log`。
+設計的來龍去脈見 [docs/handoff.md](docs/handoff.md)。
+
+---
+
 ## 每天自動抓
 
 程式開著的時候每 60 分鐘自動抓一次（改 `NEWSDESK_AUTO_FETCH_MINUTES`，設 0 關掉）。
@@ -513,6 +552,12 @@ NEWSDESK_PORT=5222 python run.py                # bash
 | `NEWSDESK_BRIEF_SNIPPET_CHARS` | `600` | 每篇送多少字給 AI。有 `ai_summary` 的不吃這個上限 |
 | `NEWSDESK_BRIEF_BATCH_CHARS` | `40000` | 一批最多幾個字元 |
 | `NEWSDESK_BRIEF_MAX_BATCHES` | `4` | 一輪最多幾批，超過的留到下一輪 |
+| `NEWSDESK_DAILY_MODEL` | `claude-sonnet-5` | 每日簡報用的模型 |
+| `NEWSDESK_DAILY_MAX_BUDGET_USD` | `1.00` | 一則簡報的花費上限（挑選、寫稿各一半） |
+| `NEWSDESK_DAILY_WINDOW_HOURS` | `26` | 大事、快訊往回看幾小時 |
+| `NEWSDESK_DAILY_GROWTH_DAYS` | `7` | 成長類往回看幾天 |
+| `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID` | 無 | 不填就讀 ClawBot 的設定檔 |
+| `NEWSDESK_TELEGRAM_CLAWBOT_CONFIG` | 旁邊的 `MyFirstTelegramClawBot\config.json` | 設成空字串就不讀 |
 | `NEWSDESK_PORT` | `5111` | |
 | `NEWSDESK_DATA_DIR` | `./data` | 指到雲端同步目錄就有自動備份 |
 | `NEWSDESK_AUTO_FETCH_MINUTES` | `60` | 0 = 關掉自動抓取 |
@@ -541,6 +586,12 @@ python -m newsdesk.cli cards             # 在終端機翻卡片
 python -m newsdesk.cli cards --category mind --query 幸福
 python -m newsdesk.cli skip-old --days 5 --dry-run  # 先看會影響幾篇
 python -m newsdesk.cli skip-old --days 5  # 真的蓋章，不送 AI、不花錢
+
+# 每日簡報
+python -m newsdesk.cli daily --dry-run   # 只印出來，不送 Telegram（還是會呼叫 AI）
+python -m newsdesk.cli daily             # 產生今天的簡報並送出
+python -m newsdesk.cli daily --at 2026-09-15T07:00 --no-fetch --dry-run  # 重播舊資料
+python -m newsdesk.cli telegram-check --send-test   # 送一則測試訊息
 
 python -m newsdesk.cli export            # 全部倒成 JSON
 python -m newsdesk.cli demo              # 塞示範資料看介面（含一期假的整理結果）
@@ -574,11 +625,13 @@ newsdesk/
 ├── docs/
 │   ├── fast_prompt/
 │   │   └── add_source.md     貼網址 + @ 這份，就能接入新來源
+│   ├── handoff.md            交接文件：方向、決策、進度與關卡
 │   └── reading_method.md     怎麼用這套東西讀，而不只是囤積
 ├── scripts/                  Windows 用（PowerShell）
 │   ├── setup.ps1             建 .venv、裝套件、初始化
 │   ├── start.ps1             啟動
 │   ├── fetch.ps1             抓一輪並寫 log（排程器叫這支）
+│   ├── daily.ps1             產生每日簡報並送出、寫 log（排程器叫這支）
 │   ├── schedule.ps1          註冊／查詢／取消工作排程器的定時工作
 │   └── _common.ps1           共用：找 Python、讀 .env、參數處理
 ├── newsdesk/
@@ -598,6 +651,8 @@ newsdesk/
 │   ├── scheduler.py          背景自動抓取
 │   ├── ai.py                 呼叫 Claude 的傳輸層＋單篇摘要／二次加工
 │   ├── briefs.py             整理台：選材、成本預估、兩段式整理、引用驗證
+│   ├── daily.py              每日簡報：候選、兩段式挑選與寫稿、組成訊息
+│   ├── telegram.py           送訊息到 Telegram（只送不收）
 │   ├── vendor/
 │   │   └── claude_subscription.py  vendor 自 ClaudeLogin，經官方 Claude Code CLI 呼叫 Claude
 │   ├── web.py                Flask + JSON API
@@ -606,7 +661,7 @@ newsdesk/
 │   ├── templates/index.html
 │   └── static/{app.css,app.js}
 ├── tests/
-│   ├── test_smoke.py         86 項後端測試（不連網）
+│   ├── test_smoke.py         115 項後端測試（不連網、不花錢）
 │   └── render_test.mjs       49 項前端渲染測試（jsdom）
 └── data/                     ← 你的資料，不進版控
 ```
@@ -616,7 +671,7 @@ newsdesk/
 ## 測試
 
 ```bash
-python -m tests.test_smoke     # 86 項，不連網，用假 feed 走完整條路徑
+python -m tests.test_smoke     # 115 項，不連網、不花錢，用假 feed 走完整條路徑
 
 # 前端（要另開終端機跑 python run.py）
 npm install jsdom && node tests/render_test.mjs   # 49 項
