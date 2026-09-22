@@ -702,7 +702,8 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
     report: dict = {"ok": False, "day": _tw_day(now), "dry_run": dry_run, "cost_usd": 0.0}
 
     if not dry_run and sender is telegram.send and not telegram.configured():
-        report["reason"] = "還沒設定 Telegram：在 .env 填 TELEGRAM_BOT_TOKEN 與 TELEGRAM_CHAT_ID"
+        report["reason"] = ("還沒設定 Telegram：在 .env 填 TELEGRAM_BOT_TOKEN 與 TELEGRAM_CHAT_ID，"
+                            "或讓 MyFirstTelegramClawBot 的 config.json 放在本專案旁邊")
         return report
 
     if fetch:

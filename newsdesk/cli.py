@@ -219,6 +219,7 @@ def cmd_telegram_check(args) -> int:
         print(f"{RED}{e}{OFF}")
         return 1
     print(f"{GREEN}bot 正常{OFF}：@{bot.get('username')}（{bot.get('first_name')}）")
+    print(f"設定來源：{telegram.credentials_source()}")
 
     if args.find_chat:
         chats = telegram.recent_chats()
@@ -229,10 +230,10 @@ def cmd_telegram_check(args) -> int:
         if chats:
             print(f"{DIM}把你的 chat id 填進 .env 的 TELEGRAM_CHAT_ID{OFF}")
 
-    if config.TELEGRAM_CHAT_ID:
-        print(f"TELEGRAM_CHAT_ID 已設定")
+    if telegram.credentials()[1]:
+        print("chat id 已設定")
     else:
-        print(f"{YELLOW}TELEGRAM_CHAT_ID 還沒設定{OFF}（用 --find-chat 找）")
+        print(f"{YELLOW}chat id 還沒設定{OFF}（用 --find-chat 找）")
         return 1
 
     if args.send_test:
@@ -336,7 +337,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("telegram-check", help="檢查 Telegram 設定")
     p.add_argument("--find-chat", action="store_true",
-                   help="讀最近的訊息找 chat id（bot 同時被別的程式收訊息時別用）")
+                   help="讀最近的訊息找 chat id（共用 ClawBot 或 bot 同時被別的程式收訊息時別用）")
     p.add_argument("--send-test", action="store_true", help="送一則測試訊息")
     p.set_defaults(func=cmd_telegram_check)
 

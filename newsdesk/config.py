@@ -123,9 +123,16 @@ PROFILE_PATH = DATA_DIR / "profile.md"
 DAILY_ARCHIVE_DIR = DATA_DIR / "daily"
 
 # --- Telegram ---
-# 用現有的 bot 就可以。chat id 可以用 `python -m newsdesk.cli telegram-check --find-chat` 找。
+# 用現有的 bot 就可以。.env 裡的這兩個優先。
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+# 上面沒填的話，改讀 MyFirstTelegramClawBot 的 config.json（bot_token／machine_owner_id），
+# 跟 CloudServicesPlatform 同一個做法：token 只存一份；情報桌只送不收，不會跟 ClawBot
+# 搶訊息。預設找放在本專案旁邊的那個資料夾；設成空字串就不讀。
+TELEGRAM_CLAWBOT_CONFIG = os.environ.get(
+    "NEWSDESK_TELEGRAM_CLAWBOT_CONFIG",
+    str(PROJECT_ROOT.parent / "MyFirstTelegramClawBot" / "config.json"),
+).strip()
 
 # --- 選用整合 ---
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()

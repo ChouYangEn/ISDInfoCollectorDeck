@@ -24,6 +24,8 @@ os.environ["NEWSDESK_AI_AUTH"] = "off"
 # 設成空字串而不是 pop 掉，因為 config 讀 .env 用的是 setdefault，已存在的鍵不會被覆蓋。
 os.environ["TELEGRAM_BOT_TOKEN"] = ""
 os.environ["TELEGRAM_CHAT_ID"] = ""
+# 還要關掉「沒填就讀 ClawBot 設定檔」：不然測試會在旁邊的資料夾找到真的 bot。
+os.environ["NEWSDESK_TELEGRAM_CLAWBOT_CONFIG"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

@@ -1,12 +1,19 @@
 """把訊息送到 Telegram。只用 Bot API 的幾個端點，不另外裝套件。
 
-    configured()    token 與 chat id 都有設
+    configured()    token 與 chat id 都拿得到
+    credentials()   (token, chat id)：.env 優先，沒填就讀 ClawBot 的 config.json
     send(text)      送一則 HTML 格式的訊息；太長會在段落之間拆成好幾則
     me()            這個 bot 是誰（檢查 token 用）
     recent_chats()  最近傳訊息給 bot 的聊天室（找 chat id 用）
+
+情報桌只送、不收：共用 ClawBot 的時候，收訊息（getUpdates）是 ClawBot 的事，
+兩邊同時收會互相打斷。
 """
 
 from __future__ import annotations
+
+import json
+from pathlib import Path
 
 import requests
 
@@ -20,14 +27,37 @@ class TelegramError(RuntimeError):
     pass
 
 
+def credentials() -> tuple[str, str]:
+    """(token, chat id)。.env 優先；沒填的那個改讀 ClawBot 的 config.json。"""
+    token, chat = config.TELEGRAM_BOT_TOKEN, config.TELEGRAM_CHAT_ID
+    if (not token or not chat) and config.TELEGRAM_CLAWBOT_CONFIG:
+        try:
+            data = json.loads(Path(config.TELEGRAM_CLAWBOT_CONFIG).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if isinstance(data, dict):
+            token = token or str(data.get("bot_token") or "").strip()
+            chat = chat or str(data.get("machine_owner_id") or "").strip()
+    return token, chat
+
+
+def credentials_source() -> str:
+    """設定是從哪裡來的，給 telegram-check 顯示用。"""
+    if config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID:
+        return ".env"
+    return f"ClawBot 設定檔 {config.TELEGRAM_CLAWBOT_CONFIG}" if configured() else "（沒有）"
+
+
 def configured() -> bool:
-    return bool(config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID)
+    return all(credentials())
 
 
 def _call(method: str, **payload) -> object:
-    if not config.TELEGRAM_BOT_TOKEN:
-        raise TelegramError("還沒設定 TELEGRAM_BOT_TOKEN（寫在 .env）")
-    url = API.format(token=config.TELEGRAM_BOT_TOKEN, method=method)
+    token = credentials()[0]
+    if not token:
+        raise TelegramError("還沒設定 Telegram：在 .env 填 TELEGRAM_BOT_TOKEN，"
+                            "或讓 MyFirstTelegramClawBot 的 config.json 放在本專案旁邊")
+    url = API.format(token=token, method=method)
     try:
         resp = requests.post(url, json=payload, timeout=config.HTTP_TIMEOUT)
     except requests.RequestException as e:
@@ -68,9 +98,9 @@ def split(text: str, limit: int = LIMIT) -> list[str]:
 
 def send(text: str, *, chat_id: str | None = None) -> int:
     """送一則 HTML 訊息，回傳實際送出幾則（太長會拆開）。"""
-    target = chat_id or config.TELEGRAM_CHAT_ID
+    target = chat_id or credentials()[1]
     if not target:
-        raise TelegramError("還沒設定 TELEGRAM_CHAT_ID（寫在 .env）")
+        raise TelegramError("還沒設定 TELEGRAM_CHAT_ID（寫在 .env，或由 ClawBot 設定檔提供）")
     parts = split(text)
     for part in parts:
         _call("sendMessage", chat_id=target, text=part, parse_mode="HTML",
@@ -86,8 +116,8 @@ def recent_chats() -> list[dict]:
     """最近傳訊息給 bot 的聊天室。
 
     不帶 offset 呼叫 getUpdates，所以不會把更新標成「已處理」。但如果這個 bot 同時
-    被別的程式用 long polling 收訊息，兩邊會互相打斷（Telegram 回 409）——那就別用
-    這個，直接去那個程式裡找 chat id。
+    被別的程式用 long polling 收訊息（例如共用 ClawBot），兩邊會互相打斷（Telegram
+    回 409）——那就別用這個；共用 ClawBot 時 chat id 本來就會從它的設定檔讀到。
     """
     updates = _call("getUpdates", limit=100, timeout=0) or []
     chats: dict = {}
