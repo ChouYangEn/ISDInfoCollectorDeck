@@ -53,10 +53,11 @@ def _guard() -> None:
 
 
 def _invoke(prompt: str, *, system: str | None, max_budget_usd: float | None,
-            json_schema: dict | None = None, timeout: int = 300):
+            json_schema: dict | None = None, timeout: int = 300,
+            model: str | None = None):
     _guard()
     kwargs: dict = {
-        "model": config.AI_MODEL,
+        "model": model or config.AI_MODEL,
         "auth": config.AI_AUTH,
         "max_budget_usd": max_budget_usd if max_budget_usd is not None else config.AI_MAX_BUDGET_USD,
         "timeout": timeout,
@@ -86,14 +87,16 @@ def call_text(prompt: str, *, system: str | None = None,
 
 def call_json(prompt: str, *, system: str | None = None, schema: dict,
               max_budget_usd: float | None = None,
-              timeout: int = 300) -> tuple[object, float, str]:
+              timeout: int = 300, model: str | None = None) -> tuple[object, float, str]:
     """要 Claude 照 schema 吐結構化資料。回傳 (資料, 花費美金, 實際用的模型)。
 
     整理台用這個而不是純文字，是為了「引用」這件事：卡片必須附上它依據的
     文章編號，程式才驗證得了。純文字回來還要自己解析，AI 也比較容易偷懶不附。
+
+    model 不給就用 config.AI_MODEL；每日簡報會指定自己的模型（見 config.DAILY_MODEL）。
     """
     result = _invoke(prompt, system=system, max_budget_usd=max_budget_usd,
-                     json_schema=schema, timeout=timeout)
+                     json_schema=schema, timeout=timeout, model=model)
     try:
         data = result.data
     except ValueError as e:
