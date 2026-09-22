@@ -206,7 +206,9 @@ def cmd_daily(args) -> int:
         return 1
     where = f"{DIM}--dry-run，沒有送出{OFF}" if args.dry_run else \
         f"{GREEN}已送到 Telegram（{result.get('messages', 1)} 則）{OFF}"
-    print(f"\n候選 {result['candidates']} 篇｜花費 ${result['cost_usd']:.4f}｜"
+    split = result.get("cost_split") or {}
+    detail = f"（挑選 ${split.get('triage', 0):.4f}＋寫稿 ${split.get('compose', 0):.4f}）" if split else ""
+    print(f"\n候選 {result['candidates']} 篇｜花費 ${result['cost_usd']:.4f}{detail}｜"
           f"模型 {result.get('model')}｜{where}")
     return 0
 

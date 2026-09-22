@@ -40,8 +40,11 @@ LANE_OF_CATEGORY = {
 }
 LANE_LABELS = {"growth": "成長", "news": "大事", "curiosity": "好奇心", "paper": "論文"}
 LANE_ORDER = ("growth", "news", "curiosity", "paper")
-# 每一類最多送幾個標題給 AI，免得某一天特別多的時候整包爆掉
-LANE_CAPS = {"growth": 80, "news": 350, "curiosity": 150, "paper": 200}
+# 每一類最多送幾個標題給 AI，免得某一天特別多的時候整包爆掉。論文只是要歸納
+# 「在研究哪幾類」，一百多篇就夠看出輪廓。（9/22 實測：大事 336、論文 160 篇）
+LANE_CAPS = {"growth": 80, "news": 250, "curiosity": 100, "paper": 120}
+# 同一個來源在同一類最多送幾則（論文除外）。不然戰爭那兩個通訊社一天就佔掉大事的兩成。
+SOURCE_CAP = 20
 # 簡報裡每一段的名額
 QUOTA = {"growth": 2, "news": 4, "papers": 5, "quick": 5}
 # 推過的文章多久之內不再推：成長類是長青內容，要擋久一點
@@ -125,6 +128,7 @@ def candidates(now: datetime | None = None, *, window_hours: int | None = None,
 
     out: list[Candidate] = []
     taken = {lane: 0 for lane in LANE_ORDER}
+    per_source: dict[tuple[str, str], int] = {}
     for r in rows:
         lane = _lane(r["source_key"], r["category"])
         if lane is None:
@@ -136,6 +140,11 @@ def candidates(now: datetime | None = None, *, window_hours: int | None = None,
             continue
         if taken[lane] >= LANE_CAPS[lane]:
             continue
+        if lane != "paper":
+            key = (lane, r["source_key"])
+            if per_source.get(key, 0) >= SOURCE_CAP:
+                continue
+            per_source[key] = per_source.get(key, 0) + 1
         taken[lane] += 1
         out.append(Candidate(
             id=r["id"], lane=lane, source_key=r["source_key"],
@@ -258,8 +267,11 @@ def _triage_prompt(cands: list[Candidate], label: str, profile_text: str,
         "請挑出：\n"
         f"- growth：從〔成長〕挑 {QUOTA['growth']} 篇，最能幫讀者想清楚什麼值得追求、"
         "或給他能量的。附一句理由。\n"
-        f"- news：從〔大事〕挑 3 到 {QUOTA['news']} 件真正重要的事。講同一件事的多篇文章合併成"
-        "一件，列出全部相關編號；很多家來源都在報的通常比較重要。社會新聞、八卦、個股漲跌不要。\n"
+        f"- news：從〔大事〕挑最多 {QUOTA['news']} 件真正重要、而且對讀者有實際影響的事"
+        "（工作與產業、AI 與科技平台的變動、影響生活的政策與物價、重大的國際局勢；參考興趣檔）。"
+        "講同一件事的多篇文章合併成一件，列出全部相關編號；很多家來源都在報的通常比較重要。"
+        "選舉民調、政治口水、媒體糾紛、社會新聞、八卦、個股漲跌都不要——如果你只寫得出"
+        "「知道就好」，它就不夠格。夠格的不到 4 件就少挑。\n"
         f"- papers：把〔論文〕歸納成 3 到 {QUOTA['papers']} 個研究方向，寫讀者看得懂的主題名稱，"
         "附大約篇數和一篇代表作的編號。\n"
         f"- quick：快訊 3 到 {QUOTA['quick']} 則，從〔大事〕沒入選的或〔好奇心〕挑，戰爭、科技、"
@@ -726,12 +738,14 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
     profile_text = profile()
     budget = config.DAILY_MAX_BUDGET_USD / 2
     cost = 0.0
+    split: dict[str, float] = {}
     try:
         raw, spent, model = ai_call(
             _triage_prompt(cands, day_label(now), profile_text, _recent_headlines()),
             system=SYSTEM, schema=TRIAGE_SCHEMA, max_budget_usd=budget,
             model=config.DAILY_MODEL)
         cost += spent
+        split["triage"] = round(spent, 4)
         picks = validate_picks(raw, by_id)
         if not (picks["growth"] or picks["news"] or picks["quick"]):
             report["reason"] = "AI 挑出來的東西都對不上候選文章，這一期不送。"
@@ -754,6 +768,7 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
             system=SYSTEM, schema=COMPOSE_SCHEMA, max_budget_usd=budget,
             model=config.DAILY_MODEL)
         cost += spent
+        split["compose"] = round(spent, 4)
     except ai.AIUnavailable as e:
         report["reason"] = f"AI 用不了：{e}"
         report["cost_usd"] = round(cost, 4)
@@ -767,7 +782,8 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
     digest = assemble(picks, written, by_id, minutes, now, len(cands))
     text, body = render_text(digest), render_html(digest)
     _archive(digest.day, text)
-    report.update(ok=True, text=text, html=body, cost_usd=round(cost, 4), model=model,
+    report.update(ok=True, text=text, html=body, cost_usd=round(cost, 4), cost_split=split,
+                  model=model,
                   counts={"growth": len(digest.growth), "news": len(digest.news),
                           "papers": len(digest.papers), "quick": len(digest.quick),
                           "explore": 1 if digest.explore else 0})
@@ -782,6 +798,7 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
 
     _record(digest, now)
     _log_run({"day": digest.day, "at": _iso(now), "cost_usd": report["cost_usd"],
+              "cost_split": split,
               "model": model, "candidates": len(cands), "counts": report["counts"],
               "headlines": [n["headline"] for n in digest.news]})
     return report

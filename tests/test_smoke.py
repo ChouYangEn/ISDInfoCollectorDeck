@@ -441,6 +441,11 @@ def main() -> int:
     check("沒設定 Telegram 時直接說，不會先花 AI 的錢",
           not r["ok"] and "Telegram" in r.get("reason", "") and calls == [])
 
+    for k in range(25):
+        add("bbc_world", "world", f"d-cap{k}", f"cap test {k}", 1 + k * 0.1)
+    n_bbc = sum(1 for c in daily.candidates(now) if c.source_key == "bbc_world")
+    check("同一個來源最多送 SOURCE_CAP 則標題給 AI", n_bbc == daily.SOURCE_CAP, f"(實得 {n_bbc})")
+
     long_text = "\n\n".join(["段落" * 300] * 10)
     parts = telegram.split(long_text)
     check("長訊息在段落之間拆開，每則不超過上限",
