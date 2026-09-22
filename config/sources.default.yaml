@@ -191,6 +191,7 @@ sources:
     url: https://news.cnyes.com/rss/v1/news/category/headline
     home_url: https://news.cnyes.com/
     lang: zh-TW
+    enabled: false   # 金融交給另一個專案，這裡不整理（2026-09，D7）
 
   - key: udn_money
     name: 經濟日報 財經焦點
@@ -199,6 +200,7 @@ sources:
     url: https://money.udn.com/rssfeed/news/1001/5591?ch=money
     home_url: https://money.udn.com/
     lang: zh-TW
+    enabled: false   # 金融交給另一個專案（2026-09，D7）
 
   - key: businessweekly
     name: 商周財富網（已無 feed，手動看）
@@ -225,6 +227,7 @@ sources:
     url: https://feeds.content.dowjones.io/public/rss/mw_topstories
     home_url: https://www.marketwatch.com/
     lang: en
+    enabled: false   # 金融交給另一個專案（2026-09，D7）
 
   - key: yahoo_finance
     name: Yahoo Finance
@@ -233,6 +236,7 @@ sources:
     url: https://finance.yahoo.com/news/rssindex
     home_url: https://finance.yahoo.com/
     lang: en
+    enabled: false   # 金融交給另一個專案（2026-09，D7）
 
   - key: cnbc_finance
     name: CNBC Finance
@@ -241,6 +245,7 @@ sources:
     url: https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664
     home_url: https://www.cnbc.com/finance/
     lang: en
+    enabled: false   # 金融交給另一個專案（2026-09，D7）
 
   # ----------------------------------------------------------- 半導體 ------
   - key: tomshardware
@@ -319,6 +324,7 @@ sources:
     url: https://tw.news.yahoo.com/rss/
     home_url: https://tw.news.yahoo.com/
     lang: zh-TW
+    enabled: false   # 一週 3,500 篇的綜合新聞，佔總流量 27%，幾乎都跟你要的無關（2026-09，見 docs/handoff.md D7）
 
   - key: bbc_world
     name: BBC World
@@ -335,6 +341,7 @@ sources:
     url: https://www.theguardian.com/world/rss
     home_url: https://www.theguardian.com/world
     lang: en
+    enabled: false   # 國際只留中央社、風傳媒、BBC，英文通訊社互相重複（2026-09，D7）
 
   - key: aljazeera
     name: Al Jazeera
@@ -343,6 +350,7 @@ sources:
     url: https://www.aljazeera.com/xml/rss/all.xml
     home_url: https://www.aljazeera.com/
     lang: en
+    enabled: false   # 同上，國際只留三個來源（2026-09，D7）
 
   - key: npr_world
     name: NPR World
@@ -351,6 +359,7 @@ sources:
     url: https://feeds.npr.org/1004/rss.xml
     home_url: https://www.npr.org/sections/world/
     lang: en
+    enabled: false   # 同上，國際只留三個來源（2026-09，D7）
 
   # -------------------------------------------------------- 創業思維 -------
   - key: a16z
@@ -518,6 +527,7 @@ sources:
     home_url: https://itch.io/games/new-and-popular
     lang: en
     full_text: false
+    enabled: false   # 新遊戲上架清單不是新聞，一週近 2,000 篇（2026-09，D7）
 
   - key: bahamut_gnn
     name: 巴哈姆特 GNN
