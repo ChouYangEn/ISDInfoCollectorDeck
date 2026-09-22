@@ -18,7 +18,7 @@ from typing import Any, Iterator
 
 from . import config
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _local = threading.local()
 
@@ -134,6 +134,22 @@ CREATE TABLE IF NOT EXISTS card_articles (
     PRIMARY KEY (card_id, article_id)
 );
 CREATE INDEX IF NOT EXISTS idx_card_articles_article ON card_articles(article_id);
+
+-- ---------------------------------------------------------------------------
+-- 每日簡報
+-- ---------------------------------------------------------------------------
+-- 每天推到 Telegram 的那一則裡有哪些文章。用途有兩個：成長類不會重複推同一篇；
+-- 之後的 👍／👎 回饋照訊息裡的編號（position）對回文章。
+-- 只有真的送出去才寫進來，--dry-run 不會。
+CREATE TABLE IF NOT EXISTS daily_items (
+    day        TEXT NOT NULL,              -- 簡報日期（台灣時間）YYYY-MM-DD
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    section    TEXT NOT NULL,              -- growth | news | quick | explore
+    position   INTEGER NOT NULL,           -- 訊息裡的編號
+    sent_at    TEXT NOT NULL,
+    PRIMARY KEY (day, article_id)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_items_article ON daily_items(article_id);
 
 CREATE TABLE IF NOT EXISTS articles (
     id             INTEGER PRIMARY KEY,
