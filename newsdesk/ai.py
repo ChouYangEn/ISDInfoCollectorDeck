@@ -107,7 +107,27 @@ def call_json(prompt: str, *, system: str | None = None, schema: dict,
         except json.JSONDecodeError as e:
             raise AIUnavailable(f"Claude 回的不是合法 JSON：{e}") from e
     cost = float(getattr(result, "cost_usd", 0.0) or 0.0)
-    return data, cost, getattr(result, "model", config.AI_MODEL) or config.AI_MODEL
+    return data, cost, _model_used(result) or model or config.AI_MODEL
+
+
+def _model_used(result) -> str | None:
+    """實際用的是哪個模型。
+
+    ClaudeResult 沒有 model 欄位，只有 model_usage（各模型的用量）。以前這裡讀不到就
+    退回 config.AI_MODEL，結果指定了別的模型也照樣顯示預設值。Claude Code 偶爾會順手
+    叫小模型做雜事，所以取花費（沒有就取輸出 token）最多的那個。
+    """
+    usage = getattr(result, "model_usage", None) or {}
+    if not isinstance(usage, dict) or not usage:
+        return None
+
+    def weight(name: str) -> float:
+        u = usage.get(name)
+        if not isinstance(u, dict):
+            return 0.0
+        return float(u.get("costUSD") or u.get("outputTokens") or 0)
+
+    return max(usage, key=weight)
 
 
 # ---------------------------------------------------------------------------
