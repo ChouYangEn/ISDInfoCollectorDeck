@@ -244,16 +244,23 @@ def _triage_prompt(cands: list[Candidate], label: str, profile_text: str,
     for c in cands:
         groups[c.lane].append(c)
 
+    # 照來源分組、每行只放編號與標題：同一個來源名稱重複五百次是白花的 token。
     lines: list[str] = []
     for lane in LANE_ORDER:
         lines.append(f"\n〔{LANE_LABELS[lane]}〕（{len(groups[lane])} 篇）")
+        if lane == "paper":
+            lines += [f"#{c.id} {_one_line(c.title, 120)}" for c in groups[lane]]
+            continue
+        by_source: dict[str, list[Candidate]] = {}
         for c in groups[lane]:
-            if lane == "growth" and c.summary:
-                lines.append(f"#{c.id}｜{c.source_name}｜{c.title}｜{_one_line(c.summary, 160)}")
-            elif lane == "paper":
-                lines.append(f"#{c.id}｜{_one_line(c.title, 120)}")
-            else:
-                lines.append(f"#{c.id}｜{c.source_name}｜{_one_line(c.title, 140)}")
+            by_source.setdefault(c.source_name, []).append(c)
+        for name, items in by_source.items():
+            lines.append(f"［{name}］")
+            for c in items:
+                if lane == "growth" and c.summary:
+                    lines.append(f"#{c.id} {c.title}｜{_one_line(c.summary, 160)}")
+                else:
+                    lines.append(f"#{c.id} {_one_line(c.title, 140)}")
 
     recent = ""
     if recent_headlines:
@@ -266,7 +273,8 @@ def _triage_prompt(cands: list[Candidate], label: str, profile_text: str,
         f"讀者的興趣檔：\n{profile_text}\n\n"
         "請挑出：\n"
         f"- growth：從〔成長〕挑 {QUOTA['growth']} 篇，最能幫讀者想清楚什麼值得追求、"
-        "或給他能量的。附一句理由。\n"
+        "或給他能量的。優先挑不會過期、讀得到全文的文章；付費牆、時事短評、跟大事同一件事"
+        "的不要。附一句理由。\n"
         f"- news：從〔大事〕挑最多 {QUOTA['news']} 件真正重要、而且對讀者有實際影響的事"
         "（工作與產業、AI 與科技平台的變動、影響生活的政策與物價、重大的國際局勢；參考興趣檔）。"
         "講同一件事的多篇文章合併成一件，列出全部相關編號；很多家來源都在報的通常比較重要。"
@@ -507,7 +515,7 @@ class Digest:
         for n in self.news:
             rows.append((len(rows) + 1, "news", n["ids"]))
         for q in self.quick:
-            rows.append((len(rows) + 1, "quick", [q["id"]]))
+            rows.append((len(rows) + 1, "quick", q.get("ids") or [q["id"]]))
         if self.explore:
             rows.append((len(rows) + 1, "explore", [self.explore["id"]]))
         return rows
@@ -554,8 +562,19 @@ def assemble(picks: dict, written, by_id: dict[int, Candidate],
             "sources": sources,
         })
 
+    # 大事只寫得出「知道就好」的，降成快訊：大事的名額留給真的對讀者有影響的。
+    # （9/22 實測四件裡有兩件是這樣。）
+    kept, demoted = [], []
+    for n in d.news:
+        (demoted if _no_impact(n["impact"]) else kept).append(n)
+    d.news = kept
+
     for p in picks["papers"]:
         d.papers.append({"theme": p["theme"], "count": p["count"], "url": by_id[p["id"]].url})
+    for n in demoted:
+        c = by_id[n["ids"][0]]
+        d.quick.append({"id": c.id, "line": n["headline"], "source": c.source_name, "url": c.url,
+                        "ids": n["ids"]})
     for q in picks["quick"]:
         c = by_id[q["id"]]
         d.quick.append({"id": c.id, "line": q["line"], "source": c.source_name, "url": c.url})
@@ -568,6 +587,10 @@ def assemble(picks: dict, written, by_id: dict[int, Candidate],
                      "line": str(w.get("line") or "").strip(),
                      "source": c.source_name, "url": c.url}
     return d
+
+
+def _no_impact(text: str) -> bool:
+    return re.sub(r"[\s。．.！!]", "", text or "") in ("", "知道就好")
 
 
 def _a(url: str, text: str) -> str:
@@ -610,7 +633,7 @@ def render_html(d: Digest) -> str:
             lines.append("論文最近在研究：")
             lines += [f"• {e(p['theme'])}（約 {p['count']} 篇）· {_a(p['url'], '例')}" for p in d.papers]
         for q in d.quick:
-            lines.append(f"{pos[(q['id'],)]}. {e(q['line'])} — {_a(q['url'], q['source'])}")
+            lines.append(f"{pos[tuple(q.get('ids') or [q['id']])]}. {e(q['line'])} — {_a(q['url'], q['source'])}")
         blocks.append("\n".join(lines))
 
     if d.explore:
@@ -652,7 +675,7 @@ def render_text(d: Digest) -> str:
             out.append("論文最近在研究：")
             out += [f"   • {p['theme']}（約 {p['count']} 篇）" for p in d.papers]
         for q in d.quick:
-            out.append(f"{pos[(q['id'],)]}. {q['line']} — {q['source']}")
+            out.append(f"{pos[tuple(q.get('ids') or [q['id']])]}. {q['line']} — {q['source']}")
     if d.explore:
         x = d.explore
         out.append("\n【探索】")

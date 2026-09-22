@@ -441,6 +441,29 @@ def main() -> int:
     check("沒設定 Telegram 時直接說，不會先花 AI 的錢",
           not r["ok"] and "Telegram" in r.get("reason", "") and calls == [])
 
+    # 大事只寫得出「知道就好」的要降成快訊，名額留給真的有影響的。
+    # 用兩天後的時間點和一組新文章，避開上面已經推過的那幾篇。
+    later = now + timedelta(days=2)
+    g2 = add("fs_blog", "mind", "d-g2", "Another essay", -47)
+    n3 = add("bbc_world", "world", "d-n3", "A minor event", -46)
+
+    def shrug_ai(prompt, *, system, schema, max_budget_usd, model):
+        if schema is daily.TRIAGE_SCHEMA:
+            return ({"growth": [{"id": g2, "why": "x"}],
+                     "news": [{"title": "小事", "ids": [n3]}],
+                     "papers": [], "quick": [], "explore": {"id": 0, "why": ""}}, 0.0, model)
+        return ({"growth": [{"index": 1, "title": "另一篇", "points": ["甲"], "ask": "乙"}],
+                 "news": [{"index": 1, "headline": "一件小事", "what": "發生了",
+                           "impact": "知道就好。"}],
+                 "explore": {"headline": "", "line": ""}}, 0.0, model)
+
+    r = daily.run(dry_run=True, fetch=False, now=later, fetch_missing=False,
+                  ai_call=shrug_ai, sender=fake_send)
+    check("只寫得出「知道就好」的大事降成快訊",
+          r["ok"] and "【大事】" not in r["text"]
+          and "一件小事" in r["text"].split("【快訊】")[-1],
+          r.get("reason", "") or r.get("text", "")[:200])
+
     for k in range(25):
         add("bbc_world", "world", f"d-cap{k}", f"cap test {k}", 1 + k * 0.1)
     n_bbc = sum(1 for c in daily.candidates(now) if c.source_key == "bbc_world")
