@@ -107,6 +107,26 @@ BRIEF_MAX_BATCHES = int(os.environ.get("NEWSDESK_BRIEF_MAX_BATCHES", "4"))
 # 拿同一個數字管兩件事，不是摘要浪費就是整理跑到一半被砍掉。
 BRIEF_MAX_BUDGET_USD = float(os.environ.get("NEWSDESK_BRIEF_MAX_BUDGET_USD", "3.00"))
 
+# --- 每日簡報 ---
+# 每天早上推到 Telegram 的那一則（newsdesk/daily.py）。模型刻意跟上面的
+# AI_MODEL 分開：這件事每天都會跑，整理資料用 Sonnet 就夠，越省越好。
+DAILY_MODEL = os.environ.get("NEWSDESK_DAILY_MODEL", "claude-sonnet-5").strip()
+# 產生一則簡報的花費上限（美金）。走訂閱額度時是「等值」金額，一樣會擋。
+# 會分給兩段呼叫（挑選、寫稿）各一半。
+DAILY_MAX_BUDGET_USD = float(os.environ.get("NEWSDESK_DAILY_MAX_BUDGET_USD", "1.00"))
+# 大事、快訊、論文往回看幾小時；成長類是長青內容，往回看幾天。
+DAILY_WINDOW_HOURS = int(os.environ.get("NEWSDESK_DAILY_WINDOW_HOURS", "26"))
+DAILY_GROWTH_DAYS = int(os.environ.get("NEWSDESK_DAILY_GROWTH_DAYS", "7"))
+# 興趣檔是個人的東西，放在 data/（不進版控）。沒有這個檔就用 daily.py 裡的通用版。
+PROFILE_PATH = DATA_DIR / "profile.md"
+# 每天的簡報也存一份在這裡，方便回頭翻
+DAILY_ARCHIVE_DIR = DATA_DIR / "daily"
+
+# --- Telegram ---
+# 用現有的 bot 就可以。chat id 可以用 `python -m newsdesk.cli telegram-check --find-chat` 找。
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
 # --- 選用整合 ---
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
 
