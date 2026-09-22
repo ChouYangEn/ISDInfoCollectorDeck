@@ -5,6 +5,8 @@
     python -m newsdesk.cli stats       看目前存了多少東西
     python -m newsdesk.cli brief       整理一輪，把沒整理過的壓成主題卡
     python -m newsdesk.cli cards       在終端機翻整理過的卡片
+    python -m newsdesk.cli daily       產生今天的簡報並送到 Telegram
+    python -m newsdesk.cli telegram-check  檢查 Telegram 設定、找 chat id
     python -m newsdesk.cli export      把全部資料倒成 JSON
     python -m newsdesk.cli demo       塞示範資料，先看看介面長怎樣
     python -m newsdesk.cli reindex     重建全文搜尋索引
@@ -16,8 +18,10 @@ import argparse
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 
-from . import ai, briefs, config, console, db, demo, fetchers, pipeline, sources
+from . import (ai, briefs, config, console, daily, db, demo, fetchers, pipeline,
+               sources, telegram)
 
 # 先把終端機調成能安全輸出 UTF-8（繁體中文版 Windows 的 cp950 主控台
 # 印到 ✓ 之類的字元會直接丟 UnicodeEncodeError 中斷），再取顏色 ——
@@ -183,6 +187,64 @@ def cmd_skip_old(args) -> int:
     return 0
 
 
+def cmd_daily(args) -> int:
+    """產生今天的簡報。--dry-run 只印出來，不送 Telegram、不記錄。"""
+    _setup()
+    now = None
+    if args.at:
+        now = datetime.fromisoformat(args.at)
+        if now.tzinfo is None:          # 沒寫時區就當台灣時間
+            now = now.replace(tzinfo=daily.TW)
+    result = daily.run(dry_run=args.dry_run, fetch=not args.no_fetch, now=now,
+                       window_hours=args.hours)
+    if result.get("fetch_error"):
+        print(f"{YELLOW}抓新資料失敗，改用資料庫裡現有的：{result['fetch_error']}{OFF}")
+    if result.get("text"):
+        print(result["text"])
+    if not result.get("ok"):
+        print(f"\n{RED}{result.get('reason')}{OFF}")
+        return 1
+    where = f"{DIM}--dry-run，沒有送出{OFF}" if args.dry_run else \
+        f"{GREEN}已送到 Telegram（{result.get('messages', 1)} 則）{OFF}"
+    print(f"\n候選 {result['candidates']} 篇｜花費 ${result['cost_usd']:.4f}｜"
+          f"模型 {result.get('model')}｜{where}")
+    return 0
+
+
+def cmd_telegram_check(args) -> int:
+    """確認 bot token 有效、chat id 有設；需要的話幫你找 chat id、送一則測試訊息。"""
+    try:
+        bot = telegram.me()
+    except telegram.TelegramError as e:
+        print(f"{RED}{e}{OFF}")
+        return 1
+    print(f"{GREEN}bot 正常{OFF}：@{bot.get('username')}（{bot.get('first_name')}）")
+
+    if args.find_chat:
+        chats = telegram.recent_chats()
+        if not chats:
+            print("最近沒有人傳訊息給這個 bot。先在 Telegram 傳一則訊息給它，再跑一次。")
+        for c in chats:
+            print(f"  chat id {c['id']}  {c['type']}  {c['name']}")
+        if chats:
+            print(f"{DIM}把你的 chat id 填進 .env 的 TELEGRAM_CHAT_ID{OFF}")
+
+    if config.TELEGRAM_CHAT_ID:
+        print(f"TELEGRAM_CHAT_ID 已設定")
+    else:
+        print(f"{YELLOW}TELEGRAM_CHAT_ID 還沒設定{OFF}（用 --find-chat 找）")
+        return 1
+
+    if args.send_test:
+        try:
+            telegram.send("情報桌：連線測試成功。之後每天早上的簡報會送到這裡。")
+        except telegram.TelegramError as e:
+            print(f"{RED}{e}{OFF}")
+            return 1
+        print(f"{GREEN}測試訊息送出了{OFF}")
+    return 0
+
+
 def cmd_export(args) -> int:
     _setup()
     conn = db.get_conn()
@@ -261,6 +323,22 @@ def main(argv=None) -> int:
     p.add_argument("--scope", default="all")
     p.add_argument("--dry-run", action="store_true", help="只看會影響幾篇，不寫入")
     p.set_defaults(func=cmd_skip_old)
+
+    p = sub.add_parser("daily", help="產生今天的簡報並送到 Telegram")
+    p.add_argument("--dry-run", action="store_true",
+                   help="只印出來，不送 Telegram、不記錄（還是會呼叫 AI）")
+    p.add_argument("--no-fetch", action="store_true", help="不先抓新資料，直接用資料庫裡的")
+    p.add_argument("--hours", type=int, default=None,
+                   help=f"大事／快訊往回看幾小時（預設 {config.DAILY_WINDOW_HOURS}）")
+    p.add_argument("--at", default=None,
+                   help="假裝現在是這個時間，重播舊資料用，例如 2026-09-15T07:00")
+    p.set_defaults(func=cmd_daily)
+
+    p = sub.add_parser("telegram-check", help="檢查 Telegram 設定")
+    p.add_argument("--find-chat", action="store_true",
+                   help="讀最近的訊息找 chat id（bot 同時被別的程式收訊息時別用）")
+    p.add_argument("--send-test", action="store_true", help="送一則測試訊息")
+    p.set_defaults(func=cmd_telegram_check)
 
     p = sub.add_parser("export", help="倒出全部資料成 JSON")
     p.add_argument("--out", help="輸出檔名")
