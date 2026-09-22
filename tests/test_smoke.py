@@ -390,7 +390,7 @@ def main() -> int:
                      "papers": [{"theme": "代理人", "count": 1, "example_id": p1}],
                      "quick": [{"id": q1, "line": "新遊戲公開了"}],
                      "explore": {"id": q2, "why": "換個領域"}}, 0.01, model)
-        return ({"growth": [{"id": g1, "title": "怎麼決定什麼重要",
+        return ({"growth": [{"index": 1, "title": "怎麼決定什麼重要",
                              "points": ["重點一", "重點二", "重點三"], "ask": "你呢？"}],
                  "news": [{"index": 1, "headline": "大事 <b>標題</b>",
                            "what": "發生了一件事", "impact": "知道就好"}],
@@ -412,6 +412,7 @@ def main() -> int:
           len(calls) == 2 and all(m == config.DAILY_MODEL for _, m in calls))
     check("花費是兩段加總", abs(r["cost_usd"] - 0.03) < 1e-9, str(r["cost_usd"]))
     check("有全文的成長文章附上閱讀時間", "分鐘" in r["text"])
+    check("成長導讀的重點照〔成長 N〕的序號對回來", "重點一" in r["text"] and "問自己：你呢？" in r["text"])
     check("AI 寫的內容在 HTML 裡被跳脫", "大事 &lt;b&gt;標題&lt;/b&gt;" in r["html"])
     check("原始標題裡的標籤也被跳脫", "<script>" not in r["html"])
     check("當天的簡報存了一份在 data/daily/",

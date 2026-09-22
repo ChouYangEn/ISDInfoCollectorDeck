@@ -400,13 +400,13 @@ COMPOSE_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "id": {"type": "integer"},
+                    "index": {"type": "integer", "description": "對應〔成長 N〕的 N"},
                     "title": {"type": "string", "description": "通順的中文標題"},
                     "points": {"type": "array", "items": {"type": "string"},
                                "description": "3 個重點，每點一句、要具體"},
                     "ask": {"type": "string", "description": "一個讓讀者停下來想的問題"},
                 },
-                "required": ["id", "title", "points", "ask"],
+                "required": ["index", "title", "points", "ask"],
             },
         },
         "news": {
@@ -459,8 +459,8 @@ def _compose_prompt(picks: dict, by_id: dict[int, Candidate], bodies: dict[int, 
         f"讀者的興趣檔：\n{profile_text}\n\n"
         "規則：\n"
         "- 只能根據提供的內文寫，不可以加入內文沒有的事實、數字、人名。內文不夠就少寫，不要湊。\n"
-        "- growth（成長・導讀）：讀者會想讀細節，好決定要不要讀全文。每篇的 title 翻成通順的"
-        "中文標題；points 寫 3 個重點，每點一句、要具體，講出文章真正的主張或例子，不要寫"
+        "- growth（成長・導讀）：讀者會想讀細節，好決定要不要讀全文。index 對應〔成長 N〕的 N；"
+        "title 翻成通順的中文標題；points 寫 3 個重點，每點一句、要具體，講出文章真正的主張或例子，不要寫"
         "「作者探討了…」；ask 寫一個「問自己」的問題，跟讀者的狀況有關、能讓他停下來想。"
         "內文只有一兩句摘要的話，points 只寫你確定的部分。\n"
         "- news（大事）：濃縮。index 對應〔大事 N〕的 N；headline 一句話；what 一到兩句講發生"
@@ -505,13 +505,17 @@ def assemble(picks: dict, written, by_id: dict[int, Candidate],
              minutes: dict[int, int | None], now: datetime, total: int) -> Digest:
     d = Digest(day=_tw_day(now), label=day_label(now), total_candidates=total)
 
+    # 成長類照〔成長 N〕的序號對回來。第一版是要 AI 回文章編號，實測它會回 1、2
+    # 這種序號，結果重點全部對不上、整段只剩標題。序號對不上時才退回照順序。
+    written_growth = _items(written, "growth")
     growth_text = {}
-    for g in _items(written, "growth"):
-        i = _as_id(g.get("id"))
+    for g in written_growth:
+        i = _as_id(g.get("index"))
         if i is not None:
             growth_text[i] = g
-    for g in picks["growth"]:
-        c, w = by_id[g["id"]], growth_text.get(g["id"], {})
+    for n, g in enumerate(picks["growth"], 1):
+        c = by_id[g["id"]]
+        w = growth_text.get(n) or (written_growth[n - 1] if len(written_growth) >= n else {})
         points = [str(p).strip() for p in (w.get("points") or []) if str(p).strip()][:3]
         d.growth.append({
             "id": c.id, "title": str(w.get("title") or c.title).strip(),
@@ -592,7 +596,7 @@ def render_html(d: Digest) -> str:
         lines = ["<b>快訊</b>"]
         if d.papers:
             lines.append("論文最近在研究：")
-            lines += [f"• {e(p['theme'])}（{p['count']} 篇）· {_a(p['url'], '例')}" for p in d.papers]
+            lines += [f"• {e(p['theme'])}（約 {p['count']} 篇）· {_a(p['url'], '例')}" for p in d.papers]
         for q in d.quick:
             lines.append(f"{pos[(q['id'],)]}. {e(q['line'])} — {_a(q['url'], q['source'])}")
         blocks.append("\n".join(lines))
@@ -634,7 +638,7 @@ def render_text(d: Digest) -> str:
         out.append("\n【快訊】")
         if d.papers:
             out.append("論文最近在研究：")
-            out += [f"   • {p['theme']}（{p['count']} 篇）" for p in d.papers]
+            out += [f"   • {p['theme']}（約 {p['count']} 篇）" for p in d.papers]
         for q in d.quick:
             out.append(f"{pos[(q['id'],)]}. {q['line']} — {q['source']}")
     if d.explore:
