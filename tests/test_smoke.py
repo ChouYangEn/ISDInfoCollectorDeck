@@ -20,6 +20,10 @@ os.environ.pop("ANTHROPIC_API_KEY", None)
 # 明確關掉 AI，不管跑測試的這台機器有沒有裝、登入官方 Claude Code —— 冒煙測試
 # 不連外網、不花錢，AI 呼叫一律經過子程序打 Claude Code，絕對不能在測試裡發生。
 os.environ["NEWSDESK_AI_AUTH"] = "off"
+# Telegram 也一樣：就算 .env 裡填了真的 bot，測試也絕對不能送出任何訊息。
+# 設成空字串而不是 pop 掉，因為 config 讀 .env 用的是 setdefault，已存在的鍵不會被覆蓋。
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
+os.environ["TELEGRAM_CHAT_ID"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -320,6 +324,125 @@ def main() -> int:
     print("\n維護")
     check("重建索引", db.rebuild_fts() == 3)
     check("重建後還搜得到", store.list_articles(query="CoWoS")["total"] == 1)
+
+    # -------------------------------------------------------- 每日簡報 ---
+    # 不呼叫 AI、不連網：挑選與寫稿用假的 ai_call，送出用假的 sender。
+    print("\n每日簡報")
+    from datetime import datetime, timedelta, timezone
+
+    from newsdesk import ai, daily, telegram
+    from newsdesk.extract import Extraction
+
+    now = datetime(2026, 9, 22, 22, 30, tzinfo=timezone.utc)      # 台灣時間 9/23 06:30
+
+    def add(source_key: str, category: str, guid: str, title: str, hours_ago: float) -> int:
+        item = RawItem(guid=guid, url=f"https://example.test/{guid}", title=title,
+                       published_at=(now - timedelta(hours=hours_ago)).isoformat(timespec="seconds"),
+                       summary="feed 摘要")
+        with db.tx() as conn:
+            aid, _ = store.upsert_article(conn, source_key, category, item)
+        return aid
+
+    g1 = add("fs_blog", "mind", "d-g1", "How to decide what matters", 30)
+    g_old = add("fs_blog", "mind", "d-gold", "An essay from last month", 24 * 10)
+    n1 = add("bbc_world", "world", "d-n1", "Big event <script>", 2)
+    n2 = add("bbc_world", "world", "d-n2", "Same event, other angle", 3)
+    p1 = add("arxiv_ai", "ai", "d-p1", "A paper about agents", 5)
+    q1 = add("bahamut_gnn", "gaming", "d-q1", "新遊戲公開", 4)
+    q2 = add("bahamut_gnn", "gaming", "d-q2", "另一則遊戲消息", 6)
+    off = add("yahoo_tw", "world", "d-off", "停用來源的新聞", 1)
+    future = add("bbc_world", "world", "d-future", "從未來來的新聞", -5)
+    store.save_extraction(g1, Extraction(status="ok", text="A long essay about choices. " * 120))
+
+    cands = daily.candidates(now)
+    lanes = {c.id: c.lane for c in cands}
+    check("候選依用途分道", lanes.get(g1) == "growth" and lanes.get(n1) == "news"
+          and lanes.get(p1) == "paper" and lanes.get(q1) == "curiosity", str(lanes))
+    check("停用來源的文章不會進候選", off not in lanes)
+    check("成長類往回看一週，更舊的不收", g_old not in lanes)
+    check("重播時不會撈到「未來」的文章", future not in lanes)
+
+    by_id = {c.id: c for c in cands}
+    picks = daily.validate_picks({
+        "growth": [{"id": g1, "why": "x"}, {"id": n1, "why": "這不是成長類"}],
+        "news": [{"title": "大事", "ids": [n1, n2, 999999, f"#{n2}"]}],
+        "papers": [{"theme": "代理人", "count": 3, "example_id": p1},
+                   {"theme": "拿新聞冒充論文", "count": 1, "example_id": n1}],
+        "quick": [{"id": q1, "line": "一句話"}, {"id": n1, "line": "已經在大事裡了"}],
+        "explore": {"id": 424242, "why": "不存在的編號"},
+    }, by_id)
+    check("成長只收成長類的文章", [g["id"] for g in picks["growth"]] == [g1])
+    check("大事丟掉不存在的編號，字串編號收斂成整數，不重複",
+          picks["news"] and picks["news"][0]["ids"] == [n1, n2], str(picks["news"]))
+    check("論文的代表作必須真的是論文", [p["theme"] for p in picks["papers"]] == ["代理人"])
+    check("同一篇不會同時出現在兩段", [q["id"] for q in picks["quick"]] == [q1])
+    check("指不到的探索直接丟掉", picks["explore"] is None)
+
+    calls: list = []
+
+    def fake_ai(prompt, *, system, schema, max_budget_usd, model):
+        calls.append((schema, model))
+        if schema is daily.TRIAGE_SCHEMA:
+            return ({"growth": [{"id": g1, "why": "跟做決定有關"}],
+                     "news": [{"title": "大事", "ids": [n1, n2]}],
+                     "papers": [{"theme": "代理人", "count": 1, "example_id": p1}],
+                     "quick": [{"id": q1, "line": "新遊戲公開了"}],
+                     "explore": {"id": q2, "why": "換個領域"}}, 0.01, model)
+        return ({"growth": [{"id": g1, "title": "怎麼決定什麼重要",
+                             "points": ["重點一", "重點二", "重點三"], "ask": "你呢？"}],
+                 "news": [{"index": 1, "headline": "大事 <b>標題</b>",
+                           "what": "發生了一件事", "impact": "知道就好"}],
+                 "explore": {"headline": "探索的標題", "line": "可能有趣"}}, 0.02, model)
+
+    outbox: list[str] = []
+
+    def fake_send(text: str) -> int:
+        outbox.append(text)
+        return 1
+
+    r = daily.run(dry_run=True, fetch=False, now=now, fetch_missing=False,
+                  ai_call=fake_ai, sender=fake_send)
+    check("dry-run 產生得出簡報", r["ok"] and "怎麼決定什麼重要" in r.get("text", ""), r.get("reason", ""))
+    check("dry-run 不會送出", outbox == [])
+    check("dry-run 不會記錄推過的文章",
+          db.get_conn().execute("SELECT count(*) FROM daily_items").fetchone()[0] == 0)
+    check("挑選與寫稿都用每日簡報指定的模型",
+          len(calls) == 2 and all(m == config.DAILY_MODEL for _, m in calls))
+    check("花費是兩段加總", abs(r["cost_usd"] - 0.03) < 1e-9, str(r["cost_usd"]))
+    check("有全文的成長文章附上閱讀時間", "分鐘" in r["text"])
+    check("AI 寫的內容在 HTML 裡被跳脫", "大事 &lt;b&gt;標題&lt;/b&gt;" in r["html"])
+    check("原始標題裡的標籤也被跳脫", "<script>" not in r["html"])
+    check("當天的簡報存了一份在 data/daily/",
+          (config.DAILY_ARCHIVE_DIR / f"{daily._tw_day(now)}.txt").exists())
+
+    r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=fake_ai, sender=fake_send)
+    check("真的送出時只送一次", r["ok"] and len(outbox) == 1
+          and outbox[0].startswith("<b>晨間簡報</b>"), r.get("reason", ""))
+    rows = {row["article_id"]: row["position"] for row in db.get_conn().execute(
+        "SELECT article_id, position FROM daily_items")}
+    check("送出後記下每一則在訊息裡的編號",
+          rows == {g1: 1, n1: 2, n2: 2, q1: 3, q2: 4}, str(rows))
+    check("推過的成長文章隔天不會再推",
+          g1 not in {c.id for c in daily.candidates(now + timedelta(days=1))})
+
+    def broken_ai(*args, **kwargs):
+        raise ai.AIUnavailable("額度用完了")
+
+    r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=broken_ai, sender=fake_send)
+    check("AI 掛掉時回報原因，不丟例外", not r["ok"] and "額度用完了" in r.get("reason", ""),
+          r.get("reason", ""))
+    check("AI 掛掉時通知讀者今天沒有簡報", len(outbox) == 2 and "沒產生" in outbox[-1])
+
+    calls.clear()
+    r = daily.run(fetch=False, now=now, ai_call=fake_ai)        # 沒給 sender → 真的 Telegram
+    check("沒設定 Telegram 時直接說，不會先花 AI 的錢",
+          not r["ok"] and "Telegram" in r.get("reason", "") and calls == [])
+
+    long_text = "\n\n".join(["段落" * 300] * 10)
+    parts = telegram.split(long_text)
+    check("長訊息在段落之間拆開，每則不超過上限",
+          len(parts) >= 2 and all(len(p) <= telegram.LIMIT for p in parts)
+          and "\n\n".join(parts) == long_text)
 
     print(f"\n{console.BOLD}{PASS} 通過，{FAIL} 失敗{console.OFF}")
     if FAIL == 0:
