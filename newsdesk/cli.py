@@ -6,6 +6,9 @@
     python -m newsdesk.cli brief       整理一輪，把沒整理過的壓成主題卡
     python -m newsdesk.cli cards       在終端機翻整理過的卡片
     python -m newsdesk.cli daily       產生今天的簡報（不送訊息，--json 給程式吃）
+    python -m newsdesk.cli daily-items 某天簡報的編號與回饋狀態
+    python -m newsdesk.cli feedback    記下讀者的回饋（--json 給程式吃）
+    python -m newsdesk.cli feedback-report  來源體檢與品質問題
     python -m newsdesk.cli export      把全部資料倒成 JSON
     python -m newsdesk.cli demo       塞示範資料，先看看介面長怎樣
     python -m newsdesk.cli reindex     重建全文搜尋索引
@@ -17,10 +20,10 @@ import argparse
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
-from . import (ai, briefs, config, console, daily, db, demo, fetchers, pipeline,
-               sources)
+from . import (ai, briefs, config, console, daily, db, demo, feedback, fetchers,
+               pipeline, sources)
 
 # 先把終端機調成能安全輸出 UTF-8（繁體中文版 Windows 的 cp950 主控台
 # 印到 ✓ 之類的字元會直接丟 UnicodeEncodeError 中斷），再取顏色 ——
@@ -238,6 +241,110 @@ def cmd_daily(args) -> int:
     return 0
 
 
+def _day(value: str | None) -> str:
+    """--day 收 today／yesterday／YYYY-MM-DD。日期以台灣時間為準。"""
+    value = (value or "today").strip().lower()
+    if value in ("today", "t", ""):
+        return db.tw_day()
+    if value in ("yesterday", "y"):
+        return db.tw_day(datetime.now(timezone.utc) - timedelta(days=1))
+    return value
+
+
+def cmd_daily_items(args) -> int:
+    """那天的簡報有哪幾則、哪幾則還沒回饋過。回饋介面照這個畫選項。"""
+    day = _day(args.day)
+    if args.json:
+        return _emit(lambda: feedback.items(day, pending_only=args.pending))
+
+    _setup()
+    data = feedback.items(day, pending_only=args.pending)
+    if not data["items"]:
+        print(f"{day} 沒有{'還沒回饋的' if args.pending else ''}項目。")
+        return 0
+    print(f"{day} 的簡報（整體評價：{feedback.OVERALL.get(data['overall'] or '', '還沒給')}）\n")
+    for i in data["items"]:
+        marks = "、".join(f["axis"] for f in i["feedback"]) or f"{DIM}還沒回饋{OFF}"
+        print(f"{i['position']:>2}. [{i['section']}] {i['title']}\n    {marks}")
+    for n in data["notes"]:
+        print(f"\n{DIM}整體留言：{n}{OFF}")
+    print(f"\n還沒回饋的編號：{data['pending'] or '（都回饋過了）'}")
+    return 0
+
+
+def cmd_feedback(args) -> int:
+    """收回饋。單則用 --item/--vote，整體用 --overall，一次給一包用 --stdin。"""
+    payload: dict = {"day": _day(args.day)}
+    if args.stdin:
+        raw = json.load(sys.stdin)
+        if not isinstance(raw, dict):
+            print(f"{RED}stdin 要是一個 JSON 物件{OFF}")
+            return 1
+        payload.update(raw)
+        payload["day"] = _day(raw.get("day") or args.day)
+    if args.item is not None:
+        if not args.vote:
+            print(f"{RED}--item 要配 --vote（{'／'.join(feedback.VOTES)}）{OFF}")
+            return 1
+        payload.setdefault("votes", []).append(
+            {"item": args.item, "vote": args.vote, "note": args.note or ""})
+    elif args.note:
+        payload["note"] = args.note
+    if args.overall:
+        payload["overall"] = args.overall
+    if args.missed:
+        payload.setdefault("missed", []).extend(args.missed)
+
+    if args.json:
+        return _emit(lambda: feedback.record(payload))
+
+    _setup()
+    result = feedback.record(payload)
+    if not result.get("ok"):
+        print(f"{RED}{result.get('reason')}{OFF}")
+        return 1
+    print(f"{GREEN}收到 {result['saved']} 筆{OFF}（{result['day']}）")
+    if result["unknown"]:
+        print(f"{YELLOW}這些編號那天不存在，跳過：{result['unknown']}{OFF}")
+    print(f"還沒回饋的編號：{result['pending'] or '（都回饋過了）'}")
+    return 0
+
+
+def cmd_feedback_report(args) -> int:
+    """來源體檢與品質問題。要不要改興趣檔、要不要換來源，看這個。"""
+    if args.json:
+        return _emit(lambda: feedback.report(args.days))
+
+    _setup()
+    data = feedback.report(args.days)
+    print(f"最近 {args.days} 天（{data['since']} 之後）\n")
+    print(f"{'來源':<22}{'推出':>5}{'👍':>5}{'🚫':>5}{'🥱':>5}{'✂️':>5}")
+    for s in data["sources"]:
+        print(f"{s['name'][:20]:<22}{s['sent']:>5}{s['like']:>5}{s['topic']:>5}"
+              f"{s['importance']:>5}{s['craft']:>5}")
+    if data["demote"]:
+        print(f"\n{YELLOW}配額降低的來源{OFF}："
+              + "、".join(f"{k}→{v}" for k, v in data["demote"].items()))
+    if data["craft"]:
+        print(f"\n寫得不好（{len(data['craft'])} 則，不影響選材，要改的是寫稿那一段）：")
+        for c in data["craft"][:10]:
+            print(f"  {c['day']} #{c['position']} {c['title']}"
+                  + (f"\n    {DIM}{c['note']}{OFF}" if c["note"] else ""))
+    if data["overall"]:
+        print("\n整體評價：" + "、".join(
+            f"{feedback.OVERALL.get(k, k)} {v}" for k, v in data["overall"].items()))
+    if data["missed"]:
+        print(f"\n回報漏掉的（{len(data['missed'])} 筆）：")
+        for m in data["missed"][:10]:
+            print(f"  {m['day']} {m['text']}")
+    if data["notes"]:
+        print(f"\n留言（{len(data['notes'])} 則）：")
+        for n in data["notes"][:10]:
+            where = f"#{n['position']}" if n["position"] else "整體"
+            print(f"  {n['day']} {where} {n['text']}")
+    return 0
+
+
 def cmd_export(args) -> int:
     _setup()
     conn = db.get_conn()
@@ -330,6 +437,31 @@ def main(argv=None) -> int:
     p.add_argument("--at", default=None,
                    help="假裝現在是這個時間，重播舊資料用，例如 2026-09-15T07:00")
     p.set_defaults(func=cmd_daily)
+
+    p = sub.add_parser("daily-items", help="某天簡報的編號、標題與回饋狀態")
+    p.add_argument("--day", default="today", help="today／yesterday／YYYY-MM-DD")
+    p.add_argument("--pending", action="store_true", help="只列還沒回饋過的")
+    p.add_argument("--json", action="store_true", help="印一行 JSON，給 bot 吃")
+    p.set_defaults(func=cmd_daily_items)
+
+    p = sub.add_parser("feedback", help="記下讀者的回饋")
+    p.add_argument("--day", default="today", help="today／yesterday／YYYY-MM-DD")
+    p.add_argument("--item", type=int, default=None, help="簡報裡的編號")
+    p.add_argument("--vote", choices=list(feedback.VOTES), default=None,
+                   help="；".join(f"{k}＝{v['label']}" for k, v in feedback.VOTES.items()))
+    p.add_argument("--overall", choices=list(feedback.OVERALL), default=None,
+                   help="對整則簡報的評價")
+    p.add_argument("--note", default=None, help="自由文字；配 --item 就是對那一則說的")
+    p.add_argument("--missed", action="append", help="回報漏掉的事，可重複")
+    p.add_argument("--stdin", action="store_true",
+                   help='從 stdin 收一包 JSON：{"votes":[{"item":3,"vote":"good"}],"overall":"ok"}')
+    p.add_argument("--json", action="store_true", help="印一行 JSON，給 bot 吃")
+    p.set_defaults(func=cmd_feedback)
+
+    p = sub.add_parser("feedback-report", help="來源體檢與品質問題")
+    p.add_argument("--days", type=int, default=feedback.SOURCE_REVIEW_DAYS)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_feedback_report)
 
     p = sub.add_parser("export", help="倒出全部資料成 JSON")
     p.add_argument("--out", help="輸出檔名")

@@ -467,6 +467,67 @@ def main() -> int:
     n_bbc = sum(1 for c in daily.candidates(now) if c.source_key == "bbc_world")
     check("同一個來源最多送 SOURCE_CAP 則標題給 AI", n_bbc == daily.SOURCE_CAP, f"(實得 {n_bbc})")
 
+    # 第二次（真的記錄）：讓 bbc_world 在兩天裡湊出三個負評，測來源降配額
+    daily.run(fetch=False, now=later, fetch_missing=False, ai_call=shrug_ai)
+
+    # ------------------------------------------------------------ 回饋 ---
+    print("\n回饋")
+    from newsdesk import feedback
+
+    day, day2 = daily.db.tw_day(now), daily.db.tw_day(later)
+    r = feedback.record({"day": day, "overall": "ok", "note": "今天整體普通",
+                         "missed": ["台積電法說會沒出現"],
+                         "votes": [{"item": 1, "vote": "good", "note": "這篇有用"},
+                                   {"item": 2, "vote": "no-interest"},
+                                   {"item": 3, "vote": "unimportant"},
+                                   {"item": 4, "vote": "bad-writing"},
+                                   {"item": 99, "vote": "good"}]})
+    check("收得下單則、整體、留言與漏掉的", r["ok"] and r["saved"] == 7, str(r))
+    check("那天不存在的編號跳過、不當成失敗", r["unknown"] == [99])
+    check("只有表態過喜不喜歡才算回饋完（不重要／沒寫好不算）",
+          r["pending"] == [3, 4], str(r["pending"]))
+
+    feedback.record({"day": day, "votes": [{"item": 1, "vote": "no-interest"}]})
+    axes = {f["axis"] for f in feedback.items(day)["items"][0]["feedback"]}
+    check("「想多看」與「沒興趣」互斥，記後面的", axes == {"topic"}, str(axes))
+
+    feedback.record({"day": day, "votes": [{"item": 1, "vote": "good"},
+                                           {"item": 1, "vote": "bad-writing"}]})
+    axes = {f["axis"] for f in feedback.items(day)["items"][0]["feedback"]}
+    check("「喜歡」與「沒寫好」可以並存（題材對但寫得爛）", axes == {"like", "craft"}, str(axes))
+
+    s = feedback.signals(now=later)
+    check("挑選看得到想多看、沒興趣、不夠重要的例子",
+          "怎麼決定什麼重要" in s["liked"] and any("大事" in t for t in s["avoid"])
+          and "新遊戲公開了" in s["dull"], str(s))
+    check("寫得不好完全不進選材",
+          not any("探索的標題" in t for group in s.values() for t in group), str(s))
+    check("回報漏掉的事會進挑選", s["missed"] == ["台積電法說會沒出現"])
+
+    old = feedback.signals(now=later + timedelta(days=45))
+    check("負面回饋過了 30 天就淡化掉", old["avoid"] == [] and old["dull"] == [], str(old))
+    check("正面回饋的窗比較長，還在", old["liked"] == ["怎麼決定什麼重要"], str(old))
+
+    feedback.record({"day": day, "votes": [{"item": 2, "vote": "unimportant"}]})
+    caps = feedback.source_caps(daily.SOURCE_CAP, now=later)
+    check("還沒滿三個負評的來源不降配額", "bbc_world" not in caps, str(caps))
+    feedback.record({"day": day2, "votes": [{"item": 2, "vote": "no-interest"}]})
+    caps = feedback.source_caps(daily.SOURCE_CAP, now=later)
+    check("四週沒拿過 👍 又三個負評的來源降配額，不是停用",
+          caps.get("bbc_world") == daily.SOURCE_CAP // 3 and "fs_blog" not in caps, str(caps))
+
+    bad = feedback.record({"day": "2020-01-01", "votes": [{"item": 1, "vote": "good"}]})
+    check("那天沒有簡報時說清楚，不會寫進去", not bad["ok"] and "沒有簡報" in bad["reason"])
+    bad = feedback.record({"day": day, "votes": [{"item": 1, "vote": "唬爛"}]})
+    check("不認識的回饋選項直接拒絕", not bad["ok"] and "vote 只能是" in bad["reason"])
+
+    rep = feedback.report(now=later)
+    check("報表分得出「沒寫好」與「沒興趣」",
+          rep["craft"] and rep["sources"] and rep["overall"].get("ok") == 1
+          and [n["text"] for n in rep["notes"]] == ["今天整體普通"], str(rep["notes"]))
+    check("選項文案由情報桌定義，介面不用自己寫一份",
+          [o["vote"] for o in feedback.items(day)["vote_options"]] == list(feedback.VOTES))
+
     long_text = "\n\n".join(["段落" * 300] * 10)
     parts = daily.split_html(long_text)
     check("長簡報在段落之間拆開，每則不超過上限",

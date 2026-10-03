@@ -13,12 +13,14 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 from . import config
 
 SCHEMA_VERSION = 5
+
+TW = timezone(timedelta(hours=8))     # 台灣沒有日光節約時間，用固定時差就好
 
 _local = threading.local()
 
@@ -62,6 +64,12 @@ def tx() -> Iterator[sqlite3.Connection]:
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def tw_day(dt: datetime | None = None) -> str:
+    """台灣時間的日期。簡報與回饋都以「台灣的哪一天」為單位。"""
+    dt = dt or datetime.now(timezone.utc)
+    return dt.astimezone(TW).strftime("%Y-%m-%d")
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +167,37 @@ CREATE TABLE IF NOT EXISTS daily_positions (
     section  TEXT NOT NULL,
     title    TEXT NOT NULL,
     PRIMARY KEY (day, position)
+);
+
+-- 讀者的回饋。刻意分軸（axis）存，不是一個分數：
+--   like       這類好，想多看          ┐ 這兩個是對立的，記一個會刪掉另一個
+--   topic      沒興趣，這類少一點      ┘
+--   importance 題材對，但這件事不夠重要（只影響「什麼算大事」的判準）
+--   craft      選得對，但寫得不好（**不影響選材**，只進品質報表）
+--   overall    對整則簡報的評價（position 是 NULL）
+--   note       自由文字；不當場解析，累積起來給人看、或拿去改興趣檔
+-- 把三件事壓成一個 👍／👎 的後果是「寫得爛」會讓系統不再推你最愛的題材。
+CREATE TABLE IF NOT EXISTS daily_feedback (
+    id         INTEGER PRIMARY KEY,
+    day        TEXT NOT NULL,
+    position   INTEGER,                    -- NULL＝對整則簡報，不是對某一則
+    axis       TEXT NOT NULL,
+    value      TEXT NOT NULL DEFAULT '',
+    note       TEXT,
+    created_at TEXT NOT NULL
+);
+-- 同一則的同一個軸只留最後一次（position 是 NULL 的那幾種不受這個限制：
+-- SQLite 的唯一索引把 NULL 當成彼此不同，所以自由文字可以累積很多筆）。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_feedback_once
+    ON daily_feedback(day, position, axis);
+CREATE INDEX IF NOT EXISTS idx_daily_feedback_day ON daily_feedback(day);
+
+-- 「該推沒推」的回報。只看推出去的東西的回饋，覆蓋率永遠學不會。
+CREATE TABLE IF NOT EXISTS daily_missed (
+    id         INTEGER PRIMARY KEY,
+    day        TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS articles (
