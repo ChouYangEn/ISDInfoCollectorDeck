@@ -53,7 +53,9 @@ SOURCE_DEMOTE_AT = 3
 def options() -> dict:
     """介面要畫的選項。放在這裡，Telegram 那邊就不用自己維護一份文案。"""
     return {
-        "vote_options": [{"vote": k, "label": v["label"]} for k, v in VOTES.items()],
+        # 帶著 axis：介面要靠它把「這一則收到過什麼回饋」畫成圖示
+        "vote_options": [{"vote": k, "axis": v["axis"], "label": v["label"]}
+                         for k, v in VOTES.items()],
         "overall_options": [{"value": k, "label": v} for k, v in OVERALL.items()],
     }
 
