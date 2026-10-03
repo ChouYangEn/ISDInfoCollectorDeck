@@ -1,8 +1,13 @@
-"""每日簡報：把過去一天的文章挑成一則 Telegram 訊息。
+"""每日簡報：把過去一天的文章挑成一則簡報。
 
     candidates()   從資料庫撈候選。不呼叫 AI，不花錢
-    run()          整條流程：挑選 → 讀內文 → 寫稿 → 送出。dry_run=True 只印不送
-    render_html()  Telegram 用的 HTML；render_text() 是終端機與存檔用的純文字
+    run()          整條流程：挑選 → 讀內文 → 寫稿 → 回傳內容。dry_run=True 不記錄
+    render_html()  Telegram HTML；render_text() 是終端機與存檔用的純文字
+    split_html()   長簡報切成好幾則，每則不超過 Telegram 的上限
+
+**這支程式不送訊息。** 它只產出內容與編號，送出與回饋互動是觸發它的那一端
+（MyFirstTelegramClawBot）的事：那邊拿著 bot token，這邊不該有第二份。
+見 docs/handoff.md 的 D11。
 
 一則簡報有五段，名額是固定的：
 
@@ -27,10 +32,11 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import ai, config, db, extract, pipeline, store, telegram
+from . import ai, config, db, extract, pipeline, store
 
 TW = timezone(timedelta(hours=8))     # 台灣沒有日光節約時間，用固定時差就好
 WEEKDAYS = "一二三四五六日"
+TG_LIMIT = 4096                       # Telegram 單則訊息的字元上限
 
 # 分類 → 在簡報裡的用途。金融交給另一個專案，這裡不收。
 LANE_OF_CATEGORY = {
@@ -508,17 +514,26 @@ class Digest:
     explore: dict | None = None
     total_candidates: int = 0
 
-    def numbered(self) -> list[tuple[int, str, list[int]]]:
-        """訊息裡每一則的編號、段落、對應的文章。回饋與紀錄都照這個。"""
-        rows: list[tuple[int, str, list[int]]] = []
+    def numbered(self) -> list[dict]:
+        """簡報裡每一則的編號、段落、標題、對應的文章。回饋與紀錄都照這個。
+
+        標題是給回饋介面顯示用的（「第 3 則：…」），所以用讀者看到的那一行，
+        不是原始文章標題。論文那一段是歸納出來的主題、不對應單篇文章，沒有編號。
+        """
+        rows: list[dict] = []
+
+        def add(section: str, title: str, ids: list[int]) -> None:
+            rows.append({"position": len(rows) + 1, "section": section,
+                         "title": _one_line(title, 120), "ids": ids})
+
         for g in self.growth:
-            rows.append((len(rows) + 1, "growth", [g["id"]]))
+            add("growth", g["title"], [g["id"]])
         for n in self.news:
-            rows.append((len(rows) + 1, "news", n["ids"]))
+            add("news", n["headline"], n["ids"])
         for q in self.quick:
-            rows.append((len(rows) + 1, "quick", q.get("ids") or [q["id"]]))
+            add("quick", q["line"], q.get("ids") or [q["id"]])
         if self.explore:
-            rows.append((len(rows) + 1, "explore", [self.explore["id"]]))
+            add("explore", self.explore["headline"], [self.explore["id"]])
         return rows
 
 
@@ -601,7 +616,7 @@ def _a(url: str, text: str) -> str:
 def render_html(d: Digest) -> str:
     """Telegram 的 HTML。每個段落裡的標籤自己開自己關，這樣長訊息才能安全地在空行拆開。"""
     e = html.escape
-    pos = {tuple(ids): n for n, _, ids in d.numbered()}
+    pos = {tuple(r["ids"]): r["position"] for r in d.numbered()}
     blocks = [f"<b>晨間簡報</b> · {e(d.label)}"]
 
     if d.growth:
@@ -651,7 +666,7 @@ def render_html(d: Digest) -> str:
 
 def render_text(d: Digest) -> str:
     """終端機與存檔用的純文字版，網址另起一行。"""
-    pos = {tuple(ids): n for n, _, ids in d.numbered()}
+    pos = {tuple(r["ids"]): r["position"] for r in d.numbered()}
     out = [f"晨間簡報 · {d.label}"]
     if d.growth:
         out.append("\n【成長・導讀】")
@@ -685,6 +700,30 @@ def render_text(d: Digest) -> str:
     return "\n".join(out)
 
 
+def split_html(text: str, limit: int = TG_LIMIT) -> list[str]:
+    """把簡報切成好幾則，每則都不超過上限。
+
+    切在空行上是為了不把 HTML 標籤從中間切斷：render_html 讓每個標籤都在同一段裡
+    開、同一段裡關。單一段落本身就超過上限的（實務上不會發生）才硬切。
+    """
+    chunks: list[str] = []
+    current = ""
+    for para in text.split("\n\n"):
+        candidate = f"{current}\n\n{para}" if current else para
+        if len(candidate) <= limit:
+            current = candidate
+            continue
+        if current:
+            chunks.append(current)
+        while len(para) > limit:
+            chunks.append(para[:limit])
+            para = para[limit:]
+        current = para
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 # ---------------------------------------------------------------------------
 # 紀錄
 # ---------------------------------------------------------------------------
@@ -702,13 +741,30 @@ def _recent_headlines(days: int = 2) -> list[str]:
 
 def _record(d: Digest, now: datetime) -> None:
     with db.tx() as conn:
-        for position, section, ids in d.numbered():
-            for i in ids:
+        for row in d.numbered():
+            conn.execute(
+                "INSERT OR REPLACE INTO daily_positions(day, position, section, title) "
+                "VALUES (?,?,?,?)",
+                (d.day, row["position"], row["section"], row["title"]),
+            )
+            for i in row["ids"]:
                 conn.execute(
                     "INSERT OR IGNORE INTO daily_items(day, article_id, section, position, sent_at) "
                     "VALUES (?,?,?,?,?)",
-                    (d.day, i, section, position, _iso(now)),
+                    (d.day, i, row["section"], row["position"], _iso(now)),
                 )
+
+
+def ran_today(day: str) -> dict | None:
+    """今天已經成功產生過簡報的那一筆紀錄；沒有就 None。
+
+    給 --once-per-day 用：排程可以排好幾個時段（早上沒開機就中午補跑），
+    已經跑過的那一天直接跳過，不會再花一次 AI 的錢。
+    """
+    for entry in reversed(db.meta_get(_RUNS_KEY) or []):
+        if entry.get("day") == day:
+            return entry
+    return None
 
 
 def _log_run(entry: dict) -> None:
@@ -731,20 +787,24 @@ def _archive(day: str, text: str) -> None:
 
 def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = None,
         window_hours: int | None = None, fetch_missing: bool = True,
-        ai_call=None, sender=None) -> dict:
-    """產生今天的簡報。dry_run=True 只回傳內容，不送出、不寫 daily_items。
+        once_per_day: bool = False, ai_call=None) -> dict:
+    """產生今天的簡報。dry_run=True 只回傳內容，不寫 daily_items。
 
-    ai_call／sender 可以換掉，測試用假的，不連網、不花錢。
+    回傳的 blocks 是已經切好、可以一則一則送出的 HTML；送出是呼叫端的事。
+    ai_call 可以換掉，測試用假的，不連網、不花錢。
     """
     ai_call = ai_call or ai.call_json
-    sender = sender or telegram.send
     now = now or datetime.now(timezone.utc)
-    report: dict = {"ok": False, "day": _tw_day(now), "dry_run": dry_run, "cost_usd": 0.0}
+    report: dict = {"ok": False, "day": _tw_day(now), "dry_run": dry_run, "cost_usd": 0.0,
+                    "skipped": False}
 
-    if not dry_run and sender is telegram.send and not telegram.configured():
-        report["reason"] = ("還沒設定 Telegram：在 .env 填 TELEGRAM_BOT_TOKEN 與 TELEGRAM_CHAT_ID，"
-                            "或讓 MyFirstTelegramClawBot 的 config.json 放在本專案旁邊")
-        return report
+    if once_per_day and not dry_run:
+        done = ran_today(report["day"])
+        if done:
+            report.update(ok=True, skipped=True, blocks=[], items=[],
+                          reason=f"今天（{report['day']}）已經產生過簡報了",
+                          candidates=done.get("candidates", 0))
+            return report
 
     if fetch:
         try:
@@ -794,30 +854,21 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
         cost += spent
         split["compose"] = round(spent, 4)
     except ai.AIUnavailable as e:
+        # 不自己通知讀者——呼叫端看得到 ok=False 與 reason，該由它決定怎麼講。
         report["reason"] = f"AI 用不了：{e}"
         report["cost_usd"] = round(cost, 4)
-        if not dry_run:
-            try:        # 讓讀者知道今天為什麼沒有簡報，而不是默默少一天
-                sender(f"今天的簡報沒產生：{html.escape(str(e))}")
-            except telegram.TelegramError:
-                pass
         return report
 
     digest = assemble(picks, written, by_id, minutes, now, len(cands))
     text, body = render_text(digest), render_html(digest)
     _archive(digest.day, text)
-    report.update(ok=True, text=text, html=body, cost_usd=round(cost, 4), cost_split=split,
+    report.update(ok=True, text=text, html=body, blocks=split_html(body),
+                  items=digest.numbered(), cost_usd=round(cost, 4), cost_split=split,
                   model=model,
                   counts={"growth": len(digest.growth), "news": len(digest.news),
                           "papers": len(digest.papers), "quick": len(digest.quick),
                           "explore": 1 if digest.explore else 0})
     if dry_run:
-        return report
-
-    try:
-        report["messages"] = sender(body)
-    except telegram.TelegramError as e:
-        report.update(ok=False, reason=f"送不出去：{e}")
         return report
 
     _record(digest, now)

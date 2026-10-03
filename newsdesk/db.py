@@ -18,7 +18,7 @@ from typing import Any, Iterator
 
 from . import config
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _local = threading.local()
 
@@ -138,18 +138,28 @@ CREATE INDEX IF NOT EXISTS idx_card_articles_article ON card_articles(article_id
 -- ---------------------------------------------------------------------------
 -- 每日簡報
 -- ---------------------------------------------------------------------------
--- 每天推到 Telegram 的那一則裡有哪些文章。用途有兩個：成長類不會重複推同一篇；
--- 之後的 👍／👎 回饋照訊息裡的編號（position）對回文章。
--- 只有真的送出去才寫進來，--dry-run 不會。
+-- 每天那一則簡報裡有哪些文章。用途有兩個：成長類不會重複推同一篇；
+-- 回饋照簡報裡的編號（position）對回文章。
+-- 產生簡報時就寫進來，--dry-run 不會。送出是觸發者（ClawBot）的事。
 CREATE TABLE IF NOT EXISTS daily_items (
     day        TEXT NOT NULL,              -- 簡報日期（台灣時間）YYYY-MM-DD
     article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
     section    TEXT NOT NULL,              -- growth | news | quick | explore
-    position   INTEGER NOT NULL,           -- 訊息裡的編號
+    position   INTEGER NOT NULL,           -- 簡報裡的編號
     sent_at    TEXT NOT NULL,
     PRIMARY KEY (day, article_id)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_items_article ON daily_items(article_id);
+
+-- 編號對應的標題。回饋介面（Telegram 的按鈕、問答）要顯示「第 3 則是什麼」，
+-- 而一個編號可能對應好幾篇文章（同一件大事的多家報導），標題存在這裡才有單一來源。
+CREATE TABLE IF NOT EXISTS daily_positions (
+    day      TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    section  TEXT NOT NULL,
+    title    TEXT NOT NULL,
+    PRIMARY KEY (day, position)
+);
 
 CREATE TABLE IF NOT EXISTS articles (
     id             INTEGER PRIMARY KEY,

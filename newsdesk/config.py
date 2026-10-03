@@ -108,7 +108,7 @@ BRIEF_MAX_BATCHES = int(os.environ.get("NEWSDESK_BRIEF_MAX_BATCHES", "4"))
 BRIEF_MAX_BUDGET_USD = float(os.environ.get("NEWSDESK_BRIEF_MAX_BUDGET_USD", "3.00"))
 
 # --- 每日簡報 ---
-# 每天早上推到 Telegram 的那一則（newsdesk/daily.py）。模型刻意跟上面的
+# 每天早上那一則（newsdesk/daily.py）。模型刻意跟上面的
 # AI_MODEL 分開：這件事每天都會跑，整理資料用 Sonnet 就夠，越省越好。
 DAILY_MODEL = os.environ.get("NEWSDESK_DAILY_MODEL", "claude-sonnet-5").strip()
 # 產生一則簡報的花費上限（美金）。走訂閱額度時是「等值」金額，一樣會擋。
@@ -122,17 +122,8 @@ PROFILE_PATH = DATA_DIR / "profile.md"
 # 每天的簡報也存一份在這裡，方便回頭翻
 DAILY_ARCHIVE_DIR = DATA_DIR / "daily"
 
-# --- Telegram ---
-# 用現有的 bot 就可以。.env 裡的這兩個優先。
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-# 上面沒填的話，改讀 MyFirstTelegramClawBot 的 config.json（bot_token／machine_owner_id），
-# 跟 CloudServicesPlatform 同一個做法：token 只存一份；情報桌只送不收，不會跟 ClawBot
-# 搶訊息。預設找放在本專案旁邊的那個資料夾；設成空字串就不讀。
-TELEGRAM_CLAWBOT_CONFIG = os.environ.get(
-    "NEWSDESK_TELEGRAM_CLAWBOT_CONFIG",
-    str(PROJECT_ROOT.parent / "MyFirstTelegramClawBot" / "config.json"),
-).strip()
+# 情報桌刻意沒有任何 Telegram 設定：bot token 只存在 MyFirstTelegramClawBot 一份，
+# 這邊只產出內容與編號，送訊息與收回饋都是那邊的事（docs/handoff.md D11）。
 
 # --- 選用整合 ---
 DISCORD_BOT_TOKEN = os.environ.get("DISCORD_BOT_TOKEN", "").strip()

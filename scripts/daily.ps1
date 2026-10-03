@@ -1,11 +1,11 @@
 ﻿# =============================================================================
-# 產生今天的簡報並送到 Telegram。這支是給 Windows 工作排程器叫的。
+# 產生今天的簡報，印在畫面與 log 上。**這支不送訊息**——每天早上送到 Telegram
+# 是 MyFirstTelegramClawBot 的排程在做（它呼叫 `daily --json`），見 docs/handoff.md D11。
+# 這支留著當手動跑一輪、或看今天挑出什麼用的。
 #
 #   .\scripts\daily.ps1              跑一次，輸出同時進畫面與 log
-#   .\scripts\daily.ps1 -Quiet       只寫 log，不印到畫面（排程器用這個）
-#   .\scripts\daily.ps1 -DryRun      只印出來、不送 Telegram（還是會呼叫 AI）
-#
-# 要排成每天早上自動跑：.\scripts\schedule.ps1 -Job daily
+#   .\scripts\daily.ps1 -Quiet       只寫 log，不印到畫面
+#   .\scripts\daily.ps1 -DryRun      不記錄（還是會呼叫 AI）
 # =============================================================================
 
 param(

@@ -328,11 +328,11 @@ def main() -> int:
     check("重建後還搜得到", store.list_articles(query="CoWoS")["total"] == 1)
 
     # -------------------------------------------------------- 每日簡報 ---
-    # 不呼叫 AI、不連網：挑選與寫稿用假的 ai_call，送出用假的 sender。
+    # 不呼叫 AI、不連網：挑選與寫稿用假的 ai_call。這支程式不送訊息。
     print("\n每日簡報")
     from datetime import datetime, timedelta, timezone
 
-    from newsdesk import ai, daily, telegram
+    from newsdesk import ai, daily
     from newsdesk.extract import Extraction
 
     now = datetime(2026, 9, 22, 22, 30, tzinfo=timezone.utc)      # 台灣時間 9/23 06:30
@@ -396,16 +396,13 @@ def main() -> int:
                            "what": "發生了一件事", "impact": "知道就好"}],
                  "explore": {"headline": "探索的標題", "line": "可能有趣"}}, 0.02, model)
 
-    outbox: list[str] = []
-
-    def fake_send(text: str) -> int:
-        outbox.append(text)
-        return 1
-
-    r = daily.run(dry_run=True, fetch=False, now=now, fetch_missing=False,
-                  ai_call=fake_ai, sender=fake_send)
+    r = daily.run(dry_run=True, fetch=False, now=now, fetch_missing=False, ai_call=fake_ai)
     check("dry-run 產生得出簡報", r["ok"] and "怎麼決定什麼重要" in r.get("text", ""), r.get("reason", ""))
-    check("dry-run 不會送出", outbox == [])
+    check("簡報切成可以直接送出的幾則", r["blocks"] and "\n\n".join(r["blocks"]) == r["html"])
+    check("每一則都附編號、段落與標題",
+          [(i["position"], i["section"]) for i in r["items"]]
+          == [(1, "growth"), (2, "quick"), (3, "quick"), (4, "explore")]
+          and r["items"][0]["title"] == "怎麼決定什麼重要", str(r["items"]))
     check("dry-run 不會記錄推過的文章",
           db.get_conn().execute("SELECT count(*) FROM daily_items").fetchone()[0] == 0)
     check("挑選與寫稿都用每日簡報指定的模型",
@@ -418,28 +415,30 @@ def main() -> int:
     check("當天的簡報存了一份在 data/daily/",
           (config.DAILY_ARCHIVE_DIR / f"{daily._tw_day(now)}.txt").exists())
 
-    r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=fake_ai, sender=fake_send)
-    check("真的送出時只送一次", r["ok"] and len(outbox) == 1
-          and outbox[0].startswith("<b>晨間簡報</b>"), r.get("reason", ""))
+    r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=fake_ai)
+    check("正式跑一次產生得出內容", r["ok"] and r["blocks"][0].startswith("<b>晨間簡報</b>"),
+          r.get("reason", ""))
     rows = {row["article_id"]: row["position"] for row in db.get_conn().execute(
         "SELECT article_id, position FROM daily_items")}
-    check("送出後記下每一則在訊息裡的編號",
-          rows == {g1: 1, n1: 2, n2: 2, q1: 3, q2: 4}, str(rows))
+    check("記下每一則在簡報裡的編號", rows == {g1: 1, n1: 2, n2: 2, q1: 3, q2: 4}, str(rows))
+    titles = {row["position"]: row["title"] for row in db.get_conn().execute(
+        "SELECT position, title FROM daily_positions")}
+    check("編號對應的標題也記下來（回饋介面要顯示）",
+          titles.get(1) == "怎麼決定什麼重要" and len(titles) == 4, str(titles))
     check("推過的成長文章隔天不會再推",
           g1 not in {c.id for c in daily.candidates(now + timedelta(days=1))})
+
+    calls.clear()
+    r = daily.run(fetch=False, now=now, fetch_missing=False, once_per_day=True, ai_call=fake_ai)
+    check("--once-per-day：今天跑過就跳過，不花 AI 的錢",
+          r["ok"] and r["skipped"] and calls == [], str(r.get("reason")))
 
     def broken_ai(*args, **kwargs):
         raise ai.AIUnavailable("額度用完了")
 
-    r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=broken_ai, sender=fake_send)
+    r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=broken_ai)
     check("AI 掛掉時回報原因，不丟例外", not r["ok"] and "額度用完了" in r.get("reason", ""),
           r.get("reason", ""))
-    check("AI 掛掉時通知讀者今天沒有簡報", len(outbox) == 2 and "沒產生" in outbox[-1])
-
-    calls.clear()
-    r = daily.run(fetch=False, now=now, ai_call=fake_ai)        # 沒給 sender → 真的 Telegram
-    check("沒設定 Telegram 時直接說，不會先花 AI 的錢",
-          not r["ok"] and "Telegram" in r.get("reason", "") and calls == [])
 
     # 大事只寫得出「知道就好」的要降成快訊，名額留給真的有影響的。
     # 用兩天後的時間點和一組新文章，避開上面已經推過的那幾篇。
@@ -457,8 +456,7 @@ def main() -> int:
                            "impact": "知道就好。"}],
                  "explore": {"headline": "", "line": ""}}, 0.0, model)
 
-    r = daily.run(dry_run=True, fetch=False, now=later, fetch_missing=False,
-                  ai_call=shrug_ai, sender=fake_send)
+    r = daily.run(dry_run=True, fetch=False, now=later, fetch_missing=False, ai_call=shrug_ai)
     check("只寫得出「知道就好」的大事降成快訊",
           r["ok"] and "【大事】" not in r["text"]
           and "一件小事" in r["text"].split("【快訊】")[-1],
@@ -470,9 +468,9 @@ def main() -> int:
     check("同一個來源最多送 SOURCE_CAP 則標題給 AI", n_bbc == daily.SOURCE_CAP, f"(實得 {n_bbc})")
 
     long_text = "\n\n".join(["段落" * 300] * 10)
-    parts = telegram.split(long_text)
-    check("長訊息在段落之間拆開，每則不超過上限",
-          len(parts) >= 2 and all(len(p) <= telegram.LIMIT for p in parts)
+    parts = daily.split_html(long_text)
+    check("長簡報在段落之間拆開，每則不超過上限",
+          len(parts) >= 2 and all(len(p) <= daily.TG_LIMIT for p in parts)
           and "\n\n".join(parts) == long_text)
 
     print(f"\n{console.BOLD}{PASS} 通過，{FAIL} 失敗{console.OFF}")
