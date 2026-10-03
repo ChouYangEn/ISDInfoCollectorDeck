@@ -32,9 +32,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import ai, config, db, extract, pipeline, store
+from . import ai, config, db, extract, feedback, pipeline, store
 
-TW = timezone(timedelta(hours=8))     # 台灣沒有日光節約時間，用固定時差就好
+TW = db.TW                            # 台灣時間；日期的換算在 db.tw_day
 WEEKDAYS = "一二三四五六日"
 TG_LIMIT = 4096                       # Telegram 單則訊息的字元上限
 
@@ -91,10 +91,6 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def _tw_day(dt: datetime) -> str:
-    return dt.astimezone(TW).strftime("%Y-%m-%d")
-
-
 def day_label(dt: datetime) -> str:
     local = dt.astimezone(TW)
     return f"{local.month}/{local.day}（{WEEKDAYS[local.weekday()]}）"
@@ -115,10 +111,10 @@ def candidates(now: datetime | None = None, *, window_hours: int | None = None,
     conn = db.get_conn()
 
     sent: dict[int, str] = {}
-    oldest = _tw_day(now - timedelta(days=RESEND_AFTER_DAYS["growth"]))
+    oldest = db.tw_day(now - timedelta(days=RESEND_AFTER_DAYS["growth"]))
     for r in conn.execute("SELECT article_id, day FROM daily_items WHERE day >= ?", (oldest,)):
         sent[r["article_id"]] = max(sent.get(r["article_id"], ""), r["day"])
-    recent_day = _tw_day(now - timedelta(days=RESEND_AFTER_DAYS["other"]))
+    recent_day = db.tw_day(now - timedelta(days=RESEND_AFTER_DAYS["other"]))
 
     rows = conn.execute(
         """SELECT a.id, a.category, a.source_key, s.name AS source_name, a.title,
@@ -135,6 +131,9 @@ def candidates(now: datetime | None = None, *, window_hours: int | None = None,
     out: list[Candidate] = []
     taken = {lane: 0 for lane in LANE_ORDER}
     per_source: dict[tuple[str, str], int] = {}
+    # 長期沒被喜歡的來源少送一點標題。降配額不是停用：它的東西還是進得來，
+    # 只是不會再佔掉某一類的兩成（docs/handoff.md D13）。
+    caps = feedback.source_caps(SOURCE_CAP, now)
     for r in rows:
         lane = _lane(r["source_key"], r["category"])
         if lane is None:
@@ -148,7 +147,7 @@ def candidates(now: datetime | None = None, *, window_hours: int | None = None,
             continue
         if lane != "paper":
             key = (lane, r["source_key"])
-            if per_source.get(key, 0) >= SOURCE_CAP:
+            if per_source.get(key, 0) >= caps.get(r["source_key"], SOURCE_CAP):
                 continue
             per_source[key] = per_source.get(key, 0) + 1
         taken[lane] += 1
@@ -244,8 +243,32 @@ def _one_line(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _feedback_block(signals: dict) -> str:
+    """讀者最近的回饋，寫成給模型看的傾向。
+
+    刻意說成「傾向參考、會淡化」而不是規則：名額固定、每段都要填滿，才不會因為
+    幾次負評讓某一類從此消失（docs/handoff.md D13）。「寫得不好」不在這裡——
+    那是寫稿的問題，不該改變挑選。
+    """
+    titles = {
+        "liked": "說「想多看這類」的：",
+        "avoid": "說「對這類沒興趣」的：",
+        "dull": "當時被選進大事、但他說「不夠重要」的：",
+        "missed": "他回報「這個你漏掉了」的：",
+    }
+    parts = [f"{titles[k]}\n" + "\n".join(f"- {t}" for t in signals.get(k) or [])
+             for k in titles if signals.get(k)]
+    if not parts:
+        return ""
+    return ("\n讀者最近的回饋（**傾向參考，不是硬規則**，而且會隨時間淡化）：\n"
+            + "\n".join(parts)
+            + "\n不要因為這些就讓某一段空著：名額照舊，寧可挑到他沒表態過的題材，"
+              "也不要重複挑他說過沒興趣的。\n")
+
+
 def _triage_prompt(cands: list[Candidate], label: str, profile_text: str,
-                   recent_headlines: list[str]) -> str:
+                   recent_headlines: list[str], signals: dict | None = None,
+                   unseen: list[str] | None = None) -> str:
     groups: dict[str, list[Candidate]] = {lane: [] for lane in LANE_ORDER}
     for c in cands:
         groups[c.lane].append(c)
@@ -290,9 +313,11 @@ def _triage_prompt(cands: list[Candidate], label: str, profile_text: str,
         "（不要中英夾雜、不要堆術語），附大約篇數和一篇代表作的編號。\n"
         f"- quick：快訊 3 到 {QUOTA['quick']} 則，從〔大事〕沒入選的或〔好奇心〕挑，戰爭、科技、"
         "遊戲都可以。每則一句話，講清楚發生什麼。\n"
-        "- explore：探索 1 篇，刻意挑讀者平常不會點、但可能打開視野的，任何一組都可以。附一句理由。\n\n"
-        "規則：只能用下面出現過的編號；同一篇不要出現在兩個地方；寧缺勿濫，湊不滿就少給。"
-        f"{recent}\n" + "\n".join(lines)
+        "- explore：探索 1 篇，刻意挑讀者平常不會點、但可能打開視野的，任何一組都可以。"
+        "**這一則不受回饋影響**——它就是留給意外的出口。附一句理由。"
+        + (f"優先從這幾個最近沒出現過的來源挑：{'、'.join(unseen)}。\n" if unseen else "\n")
+        + "\n規則：只能用下面出現過的編號；同一篇不要出現在兩個地方；寧缺勿濫，湊不滿就少給。"
+        f"{_feedback_block(signals or {})}{recent}\n" + "\n".join(lines)
     )
 
 
@@ -539,7 +564,7 @@ class Digest:
 
 def assemble(picks: dict, written, by_id: dict[int, Candidate],
              minutes: dict[int, int | None], now: datetime, total: int) -> Digest:
-    d = Digest(day=_tw_day(now), label=day_label(now), total_candidates=total)
+    d = Digest(day=db.tw_day(now), label=day_label(now), total_candidates=total)
 
     # 成長類照〔成長 N〕的序號對回來。第一版是要 AI 回文章編號，實測它會回 1、2
     # 這種序號，結果重點全部對不上、整段只剩標題。序號對不上時才退回照順序。
@@ -795,7 +820,7 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
     """
     ai_call = ai_call or ai.call_json
     now = now or datetime.now(timezone.utc)
-    report: dict = {"ok": False, "day": _tw_day(now), "dry_run": dry_run, "cost_usd": 0.0,
+    report: dict = {"ok": False, "day": db.tw_day(now), "dry_run": dry_run, "cost_usd": 0.0,
                     "skipped": False}
 
     if once_per_day and not dry_run:
@@ -825,7 +850,8 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
     split: dict[str, float] = {}
     try:
         raw, spent, model = ai_call(
-            _triage_prompt(cands, day_label(now), profile_text, _recent_headlines()),
+            _triage_prompt(cands, day_label(now), profile_text, _recent_headlines(),
+                           feedback.signals(now), feedback.unseen_sources(now=now)),
             system=SYSTEM, schema=TRIAGE_SCHEMA, max_budget_usd=budget,
             model=config.DAILY_MODEL)
         cost += spent

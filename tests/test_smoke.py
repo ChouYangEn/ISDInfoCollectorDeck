@@ -413,7 +413,7 @@ def main() -> int:
     check("AI 寫的內容在 HTML 裡被跳脫", "大事 &lt;b&gt;標題&lt;/b&gt;" in r["html"])
     check("原始標題裡的標籤也被跳脫", "<script>" not in r["html"])
     check("當天的簡報存了一份在 data/daily/",
-          (config.DAILY_ARCHIVE_DIR / f"{daily._tw_day(now)}.txt").exists())
+          (config.DAILY_ARCHIVE_DIR / f"{db.tw_day(now)}.txt").exists())
 
     r = daily.run(fetch=False, now=now, fetch_missing=False, ai_call=fake_ai)
     check("正式跑一次產生得出內容", r["ok"] and r["blocks"][0].startswith("<b>晨間簡報</b>"),
@@ -474,7 +474,7 @@ def main() -> int:
     print("\n回饋")
     from newsdesk import feedback
 
-    day, day2 = daily.db.tw_day(now), daily.db.tw_day(later)
+    day, day2 = db.tw_day(now), db.tw_day(later)
     r = feedback.record({"day": day, "overall": "ok", "note": "今天整體普通",
                          "missed": ["台積電法說會沒出現"],
                          "votes": [{"item": 1, "vote": "good", "note": "這篇有用"},
@@ -515,6 +515,16 @@ def main() -> int:
     caps = feedback.source_caps(daily.SOURCE_CAP, now=later)
     check("四週沒拿過 👍 又三個負評的來源降配額，不是停用",
           caps.get("bbc_world") == daily.SOURCE_CAP // 3 and "fs_blog" not in caps, str(caps))
+
+    n_bbc = sum(1 for c in daily.candidates(now) if c.source_key == "bbc_world")
+    check("降配額之後真的少送標題給 AI", n_bbc == daily.SOURCE_CAP // 3, f"(實得 {n_bbc})")
+
+    prompt = daily._triage_prompt([], "9/25（五）", "興趣檔", [], feedback.signals(now=later),
+                                  feedback.unseen_sources(now=later))
+    check("挑選的 prompt 帶著回饋，而且說明是傾向、不是規則",
+          "想多看這類" in prompt and "不是硬規則" in prompt, prompt[-400:])
+    check("「沒寫好」的那一則不會出現在挑選的 prompt 裡", "探索的標題" not in prompt)
+    check("探索明寫不受回饋影響", "這一則不受回饋影響" in prompt)
 
     bad = feedback.record({"day": "2020-01-01", "votes": [{"item": 1, "vote": "good"}]})
     check("那天沒有簡報時說清楚，不會寫進去", not bad["ok"] and "沒有簡報" in bad["reason"])
