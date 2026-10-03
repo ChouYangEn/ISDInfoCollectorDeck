@@ -398,7 +398,9 @@ def main() -> int:
 
     r = daily.run(dry_run=True, fetch=False, now=now, fetch_missing=False, ai_call=fake_ai)
     check("dry-run 產生得出簡報", r["ok"] and "怎麼決定什麼重要" in r.get("text", ""), r.get("reason", ""))
-    check("簡報切成可以直接送出的幾則", r["blocks"] and "\n\n".join(r["blocks"]) == r["html"])
+    check("簡報切成可以直接送出的幾則（HTML 與純文字兩種都給）",
+          r["blocks"] and "\n\n".join(r["blocks"]) == r["html"]
+          and r["text_blocks"] and "\n\n".join(r["text_blocks"]) == r["text"])
     check("每一則都附編號、段落與標題",
           [(i["position"], i["section"]) for i in r["items"]]
           == [(1, "growth"), (2, "quick"), (3, "quick"), (4, "explore")]
@@ -539,7 +541,7 @@ def main() -> int:
           [o["vote"] for o in feedback.items(day)["vote_options"]] == list(feedback.VOTES))
 
     long_text = "\n\n".join(["段落" * 300] * 10)
-    parts = daily.split_html(long_text)
+    parts = daily.split_blocks(long_text)
     check("長簡報在段落之間拆開，每則不超過上限",
           len(parts) >= 2 and all(len(p) <= daily.TG_LIMIT for p in parts)
           and "\n\n".join(parts) == long_text)

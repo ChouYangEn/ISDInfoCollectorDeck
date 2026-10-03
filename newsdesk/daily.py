@@ -3,7 +3,7 @@
     candidates()   從資料庫撈候選。不呼叫 AI，不花錢
     run()          整條流程：挑選 → 讀內文 → 寫稿 → 回傳內容。dry_run=True 不記錄
     render_html()  Telegram HTML；render_text() 是終端機與存檔用的純文字
-    split_html()   長簡報切成好幾則，每則不超過 Telegram 的上限
+    split_blocks()   長簡報切成好幾則，每則不超過 Telegram 的上限
 
 **這支程式不送訊息。** 它只產出內容與編號，送出與回饋互動是觸發它的那一端
 （MyFirstTelegramClawBot）的事：那邊拿著 bot token，這邊不該有第二份。
@@ -725,8 +725,8 @@ def render_text(d: Digest) -> str:
     return "\n".join(out)
 
 
-def split_html(text: str, limit: int = TG_LIMIT) -> list[str]:
-    """把簡報切成好幾則，每則都不超過上限。
+def split_blocks(text: str, limit: int = TG_LIMIT) -> list[str]:
+    """把簡報切成好幾則，每則都不超過上限。HTML 版與純文字版都用這個。
 
     切在空行上是為了不把 HTML 標籤從中間切斷：render_html 讓每個標籤都在同一段裡
     開、同一段裡關。單一段落本身就超過上限的（實務上不會發生）才硬切。
@@ -888,7 +888,10 @@ def run(*, dry_run: bool = False, fetch: bool = True, now: datetime | None = Non
     digest = assemble(picks, written, by_id, minutes, now, len(cands))
     text, body = render_text(digest), render_html(digest)
     _archive(digest.day, text)
-    report.update(ok=True, text=text, html=body, blocks=split_html(body),
+    # 兩種版本都給，由送出的那一端決定要哪一種：blocks 是 Telegram HTML（要 parse_mode），
+    # text_blocks 是純文字（什麼管道都能送）。選排版是送出者的事，不是情報桌的事。
+    report.update(ok=True, text=text, html=body, blocks=split_blocks(body),
+                  text_blocks=split_blocks(text),
                   items=digest.numbered(), cost_usd=round(cost, 4), cost_split=split,
                   model=model,
                   counts={"growth": len(digest.growth), "news": len(digest.news),
