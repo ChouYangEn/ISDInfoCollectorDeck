@@ -163,9 +163,10 @@ python -m newsdesk.cli feedback-report         # 來源體檢、寫得不好的�
 - [x] 決定回饋走 ClawBot，不另開 bot（D8 → D11）
 - [x] 四個軸的回饋對回編號；回報漏掉的、自由文字（D12）
 - [x] 回饋進挑選：淡化的傾向、來源降配額、探索不受影響（D13）
-- [ ] ClawBot 那邊的 `/news_daily`、`/news_fb` 與按鈕（在那個 repo 的分支上）
-- [ ] 切換排程：ClawBot `/routine_add` 建好之後移除 Windows 的 `Newsdesk-Daily`
-      （`.\scripts\schedule.ps1 -Job daily -Action remove`）
+- [x] ClawBot 那邊的 `/news_daily`、`/news_fb`、`/news_report` 與回饋面板
+      （已併進它的 `master-init`）
+- [x] 切換排程：Windows 的 `Newsdesk-Daily` 已移除（2026-10-04），改成 ClawBot 的
+      `/routine_add 06:30 /news_daily quiet` ＋ 12:00 補跑
 - [ ] 來源體檢：四週沒拿過 👍 的來源降級；補成長類來源（照
       [docs/fast_prompt/add_source.md](fast_prompt/add_source.md) 實際連線驗證；候選有
       商業周刊、天下、遠見、經理人、換日線、閱讀前哨站，幾個已知沒有公開 feed）
@@ -192,7 +193,7 @@ python -m newsdesk.cli feedback-report         # 來源體檢、寫得不好的�
 | 關卡 | 日期 | 過關條件 | 怎麼量 | 沒過就 |
 |---|---|---|---|---|
 | G0 | 2026-09-22 | 已完成 | — | — |
-| G1 | 2026-09-29 | 連續 7 天早上自動送達、每天 ≤ US$0.30 | `data/daily.log`、`meta.daily_runs` | 只修穩定性，不加功能 |
+| G1 | 2026-09-29 | 連續 7 天早上自動送達、每天 ≤ US$0.30 | `meta.daily_runs`、ClawBot 的 `data/jobs` log | 只修穩定性，不加功能 |
 | G2 | 2026-10-20 | 兩週內每週至少 3 天有聽 | 回饋紀錄 | 關掉語音 |
 | G3 | 2026-10-26 | 👍 ≥ 1/3、兩週內沒漏大事 | 回饋紀錄 | 調興趣檔與來源，再跑兩週 |
 | G4 | 2026-12-22 | 影響過一個決定，或停掉會想念 | 使用者自評 | 降成週報，或停掉 |
