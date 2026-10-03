@@ -8,7 +8,8 @@
    出來的。給你三十秒內掌握「最近到底發生了什麼」。
 2. **檯面** —— 一篇一篇讀的介面。搜尋、篩選、封存全文、寫筆記、貼標籤。
 
-不想打開也可以：**每天早上 06:30 會自動推一則簡報到 Telegram**（見「每日簡報」）。
+不想打開也可以：**每天早上會自動收到一則簡報**（見「每日簡報」）。訊息由旁邊的
+`MyFirstTelegramClawBot` 送、回饋也由它收；情報桌只負責整理資料與提供 CLI。
 
 跟 RSS 閱讀器最大的差別有兩個：
 
@@ -462,22 +463,43 @@ python run.py
 **興趣檔：** `data/profile.md`，一頁文字寫你要什麼、不要什麼。每次都會讀，隨時可以改；
 不進版控。沒有這個檔就用程式裡的通用版。
 
-**Telegram：** `.env` 沒填 `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID` 的話，會自動讀旁邊
-`MyFirstTelegramClawBot` 的 `config.json`，跟 CloudServicesPlatform 同一個做法。情報桌
-只送不收，不會跟 ClawBot 搶訊息。
+**誰負責送：** 情報桌**不碰 Telegram**，它只產出內容與編號，印成一行 JSON。排程、送訊息、
+收回饋都在 `MyFirstTelegramClawBot`（那邊拿著 bot token、有自己的排程器與按鈕）。
+token 只存一份，互動只有一個地方做。見 [docs/handoff.md](docs/handoff.md) 的 D11。
 
 **AI：** 走本機 Claude Code 的訂閱（見「AI 功能」），模型固定 `claude-sonnet-5`。
 一則約 US$0.23 的等值額度（2026-09 實測）。
 
 ```powershell
-python -m newsdesk.cli daily --dry-run   # 先看看今天會長怎樣：只印出來，不送、不記錄
-python -m newsdesk.cli daily             # 真的送出
-python -m newsdesk.cli telegram-check    # 確認 bot 與 chat id（不會送訊息）
-.\scripts\schedule.ps1 -Job daily        # 排成每天 06:30 自動跑（-At 07:15 改時間）
+python -m newsdesk.cli daily --dry-run   # 先看看今天會長怎樣：只印出來，不記錄
+python -m newsdesk.cli daily             # 產生並記錄（不送訊息）
+python -m newsdesk.cli daily --json --once-per-day   # bot 用的：今天跑過就空操作
 ```
 
-每天的簡報也存一份在 `data/daily/YYYY-MM-DD.txt`，排程的輸出在 `data/daily.log`。
-設計的來龍去脈見 [docs/handoff.md](docs/handoff.md)。
+每天的簡報也存一份在 `data/daily/YYYY-MM-DD.txt`。
+
+### 回饋
+
+看完之後可以一則一則回饋，**四個軸分開**（只有一個 👍／👎 的話，「題材喜歡但寫得爛」
+會讓系統從此不再推你最愛的題材）：
+
+| 選項 | 意思 | 會怎樣 |
+|---|---|---|
+| 👍 好 | 這類想多看 | 進挑選的正面例子（60 天內） |
+| 🚫 沒興趣 | 題材不要 | 進負面例子（30 天內）；來源長期沒 👍 又多次被嫌 → 配額降三分之一 |
+| 🥱 不重要 | 題材對，這件事不值得佔名額 | 只調整「什麼算大事」的判準 |
+| ✂️ 沒寫好 | 選得對，寫得爛 | **完全不影響選材**，只進品質報表 |
+
+另外有整則簡報的評價（🔥／😐／🗑）、回報「這個你漏了」、以及自由文字（不當場解析，
+累積起來給人看、或拿去改興趣檔）。淡化就是「超過時間窗就不出現在 prompt 裡」，
+不是算權重；探索那一則永遠不受回饋影響。
+
+```powershell
+python -m newsdesk.cli daily-items --pending           # 今天哪幾則還沒回饋
+python -m newsdesk.cli feedback --item 3 --vote no-interest
+python -m newsdesk.cli feedback --overall ok --note "今天普通" --missed "台積電法說會"
+python -m newsdesk.cli feedback-report                 # 來源體檢、寫得不好的清單、留言
+```
 
 ---
 
@@ -556,8 +578,6 @@ NEWSDESK_PORT=5222 python run.py                # bash
 | `NEWSDESK_DAILY_MAX_BUDGET_USD` | `1.00` | 一則簡報的花費上限（挑選、寫稿各一半） |
 | `NEWSDESK_DAILY_WINDOW_HOURS` | `26` | 大事、快訊往回看幾小時 |
 | `NEWSDESK_DAILY_GROWTH_DAYS` | `7` | 成長類往回看幾天 |
-| `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID` | 無 | 不填就讀 ClawBot 的設定檔 |
-| `NEWSDESK_TELEGRAM_CLAWBOT_CONFIG` | 旁邊的 `MyFirstTelegramClawBot\config.json` | 設成空字串就不讀 |
 | `NEWSDESK_PORT` | `5111` | |
 | `NEWSDESK_DATA_DIR` | `./data` | 指到雲端同步目錄就有自動備份 |
 | `NEWSDESK_AUTO_FETCH_MINUTES` | `60` | 0 = 關掉自動抓取 |
@@ -588,10 +608,15 @@ python -m newsdesk.cli skip-old --days 5 --dry-run  # 先看會影響幾篇
 python -m newsdesk.cli skip-old --days 5  # 真的蓋章，不送 AI、不花錢
 
 # 每日簡報
-python -m newsdesk.cli daily --dry-run   # 只印出來，不送 Telegram（還是會呼叫 AI）
-python -m newsdesk.cli daily             # 產生今天的簡報並送出
+python -m newsdesk.cli daily --dry-run   # 只印出來，不記錄（還是會呼叫 AI）
+python -m newsdesk.cli daily             # 產生今天的簡報（不送訊息）
+python -m newsdesk.cli daily --json --once-per-day  # bot 用的格式
 python -m newsdesk.cli daily --at 2026-09-15T07:00 --no-fetch --dry-run  # 重播舊資料
-python -m newsdesk.cli telegram-check --send-test   # 送一則測試訊息
+
+# 回饋
+python -m newsdesk.cli daily-items --pending   # 今天哪幾則還沒回饋
+python -m newsdesk.cli feedback --item 3 --vote good
+python -m newsdesk.cli feedback-report
 
 python -m newsdesk.cli export            # 全部倒成 JSON
 python -m newsdesk.cli demo              # 塞示範資料看介面（含一期假的整理結果）
@@ -651,8 +676,8 @@ newsdesk/
 │   ├── scheduler.py          背景自動抓取
 │   ├── ai.py                 呼叫 Claude 的傳輸層＋單篇摘要／二次加工
 │   ├── briefs.py             整理台：選材、成本預估、兩段式整理、引用驗證
-│   ├── daily.py              每日簡報：候選、兩段式挑選與寫稿、組成訊息
-│   ├── telegram.py           送訊息到 Telegram（只送不收）
+│   ├── daily.py              每日簡報：候選、兩段式挑選與寫稿、組成訊息（不送訊息）
+│   ├── feedback.py           回饋：四個軸、淡化、來源體檢
 │   ├── vendor/
 │   │   └── claude_subscription.py  vendor 自 ClaudeLogin，經官方 Claude Code CLI 呼叫 Claude
 │   ├── web.py                Flask + JSON API

@@ -1,6 +1,6 @@
 # 交接文件：情報桌的下一步
 
-> 最後更新：2026-09-22（同一天下午依使用者回饋修訂，並已上線第一版）。
+> 最後更新：2026-10-03（交付與回饋改成解耦，見 D11–D13）。
 > 寫給之後接手這個專案的人，包括之後的 Claude 工作階段。這份記錄**做了哪些決定、
 > 為什麼、做到哪裡了、接下來做什麼、怎麼驗收**。
 >
@@ -12,9 +12,12 @@
 ## 一句話
 
 情報桌的下一步不是收更多，也不是做影片，而是**每天早上推一則簡報到 Telegram**：
-成長類給導讀、大事只講影響、其餘一句話帶過。第一版已經上線：Windows 排程器每天
-06:30 在使用者的電腦上跑 `newsdesk.cli daily`，AI 走現有的 Claude 訂閱，訊息用現有的
-ClawBot 送。
+成長類給導讀、大事只講影響、其餘一句話帶過。
+
+**情報桌本身只是一組 CLI 服務**：整理資料、產出簡報內容、收回饋。排程、送訊息、
+跟使用者互動全部在 MyFirstTelegramClawBot 那邊（它拿著 bot token、它有排程器、
+它有按鈕與表單）。這是 D11 的決定，取代原本「情報桌自己送 Telegram＋Windows 排程器」
+的第一版。
 
 ---
 
@@ -74,6 +77,9 @@ ClawBot 送。
 | D7 | 來源：停用 `yahoo_tw`、`itchio_new`、整個 `finance` 類、`guardian_world`、`aljazeera`、`npr_world`；國際留中央社、風傳媒、BBC。**arXiv 保留**，拿來做「論文最近在研究什麼」 | 四個來源佔 59%，而且跟使用者要的內容無關；論文是使用者看過樣本後說想要的 | 全部保留，再靠 AI 過濾 |
 | D8 | 個人化訊號之後來自 Telegram 回饋（👍／👎、`/missed` 回報漏掉的大事）。**但 ClawBot 自己在收訊息**，情報桌不能再 `getUpdates`。P3 要在兩條路之間選：在 ClawBot 加一個轉交回饋的指令，或另開一個只給情報桌的 bot | 使用者不會打開 UI 評分；按一下是唯一實際的回饋方式 | 在本機 UI 評分 |
 | D9 | 分支二（對外內容、影片）暫停。重啟條件見關卡 C1；重啟的話，優先做「自己作品的開發日誌」，不做全自動 AI 主播 | 見下方「分支二」 | 自動生成新聞影片上傳 |
+| D11 | **交付解耦（2026-10-03，取代 D3／D4 的做法）**：情報桌不碰 Telegram，只提供 CLI：`daily --json`（產出內容與編號）、`daily-items`（有哪幾則、哪些還沒回饋）、`feedback`（收回饋，也吃 stdin 的一包 JSON）。ClawBot 用它自己的 routine（`/routine_add 06:30 /news_daily`）呼叫，拿到 JSON 自己決定怎麼送、怎麼問 | 每個專案都自己放一份 bot token、自己寫一個收發器，東西會散得到處都是、也沒人管得動。token 只存一份、互動只有一個地方做；ClawBot 本來就是「一直開著的 agent host」，排程、按鈕、表單、AI 助理都已經有了 | 情報桌自己送（原本的 D3）、Windows 工作排程器 `Newsdesk-Daily`（原本的 D4）。另一條沒選的是讓情報桌推進 ClawBot 的本機 HTTP 入口（127.0.0.1:8765）——那是給「隨時會發生的事件」用的，每日簡報的時間是排程決定的，拉比推簡單 |
+| D12 | **回饋分四個軸，不是一個 👍／👎**：想多看（like）／沒興趣（topic）／不夠重要（importance）／沒寫好（craft）。整則簡報另有一個整體評價，再加「漏掉了」與自由文字。**craft 完全不影響選材**，只進品質報表 | 「題材我最愛但摘要寫得很爛」如果只能按 👎，系統會從此不再推他最愛的題材——這正是 D10 要防的收窄，而且是自己造成的。使用者明確說過：文章寫得好不好見仁見智，先收集、不要劇烈改動 | 單一的 👍／👎；也沒有做分數模型或訓練（使用者說過推薦系統先不要做那麼複雜） |
+| D13 | **回饋怎麼生效**：淡化＝超過時間窗就不出現在 prompt 裡（負面 30 天、正面 60 天），不是算權重；進 prompt 時明寫「傾向參考、不是硬規則、名額照舊填滿」；唯一的硬數字是來源配額（四週沒拿過 👍 又三個以上負評 → 配額降到三分之一，**不停用**）；探索那一則不受任何回饋影響，並優先挑最近沒出現過的來源 | 真正決定選材的是興趣檔（`data/profile.md`）這份自然語言，所以回饋的長期產物是「興趣檔的下一版」，不是權重。寫死會收窄，完全不用又學不到東西 | 照點擊率／分數排序；永久封殺某個題材或來源 |
 | D10 | **對抗「越推越窄」**：各段名額固定，少看的那一類也不會消失；每天一則「探索」刻意往外挑；之後加回饋時，👎 會隨時間淡化、不會永久封殺（要封殺得明講）；興趣檔（明說的目標）優先於點擊（行為）；每月列一次「最近被壓下去的主題」 | 使用者點出推薦系統最大的缺點：少看的題材會越來越少出現，最後完全消失 | 純粹照點擊率排序 |
 
 ### 還沒決定的
@@ -86,32 +92,38 @@ ClawBot 送。
 ## 現在的架構（第一版，已上線）
 
 ```
-Windows 排程器 Newsdesk-Daily，每天 06:30（錯過就開機後補跑）
-  └─ scripts\daily.ps1 → python -m newsdesk.cli daily，輸出寫進 data\daily.log
+ClawBot 的 routine，每天 06:30（＋12:00 補跑，--once-per-day 讓跑過的那天是空操作）
+  └─ /news_daily → JobRunner → python -m newsdesk.cli daily --json --once-per-day
        ├─ 1. fetch      抓一輪新標題（不抓全文，快）
        ├─ 2. candidates 從資料庫撈候選：大事／快訊／論文看 26 小時、成長類看 7 天；
        │                只收啟用中的來源；推過的不再撈（成長 30 天、其他 3 天）；
        │                同一來源同一類最多 20 則，論文最多 120 篇
-       ├─ 3. triage     全部標題一次交給 Claude（structured output），分段挑選
+       ├─ 3. triage     全部標題一次交給 Claude（structured output），分段挑選。
+       │                prompt 帶上淡化過的回饋傾向（D13）
        ├─ 4. read       只對挑中的幾篇讀內文；成長類沒封存全文就當場抓一次
        ├─ 5. compose    Claude 寫成簡報（成長的 3 個重點與問自己、大事的影響）
-       ├─ 6. send       Telegram HTML，太長就在段落之間拆成好幾則
-       └─ 7. record     每一則的編號寫進 daily_items；當天全文存到 data\daily\YYYY-MM-DD.txt
+       ├─ 6. record     編號寫進 daily_items／daily_positions；全文存 data\daily\YYYY-MM-DD.txt
+       └─ 7. 回一行 JSON：{ok, day, blocks, items, cost_usd}
+  └─ ClawBot 把 blocks 一則一則送出，每則掛上回饋按鈕
+       └─ 使用者按按鈕／打 /news_fb／跟 agent 說 → newsdesk.cli feedback --json
 ```
 
-程式在 [newsdesk/daily.py](../newsdesk/daily.py)、[newsdesk/telegram.py](../newsdesk/telegram.py)。
+程式在 [newsdesk/daily.py](../newsdesk/daily.py)、[newsdesk/feedback.py](../newsdesk/feedback.py)。
 AI 只能引用這一批裡真的存在的文章編號，指不到的、放錯段的、重複的一律丟掉。
-AI 失敗時會傳一則訊息說明今天為什麼沒有簡報。
+AI 失敗時 `ok=false` 帶一句原因，由 ClawBot 決定怎麼告訴使用者——情報桌不會自己發訊息。
 
 常用指令：
 
 ```powershell
-python -m newsdesk.cli daily --dry-run        # 只印出來，不送、不記錄（還是會呼叫 AI）
-python -m newsdesk.cli daily --no-fetch       # 不先抓，直接用資料庫裡的
-python -m newsdesk.cli telegram-check         # 確認 bot 與 chat id（不會送訊息）
-.\scripts\schedule.ps1 -Job daily -Action status
-.\scripts\schedule.ps1 -Job daily -At 07:15   # 改時間
+python -m newsdesk.cli daily --dry-run        # 只印出來，不記錄（還是會呼叫 AI）
+python -m newsdesk.cli daily --json           # bot 吃的格式（最後一行是 JSON）
+python -m newsdesk.cli daily-items --pending   # 今天哪幾則還沒回饋
+python -m newsdesk.cli feedback --item 3 --vote no-interest
+python -m newsdesk.cli feedback-report         # 來源體檢、寫得不好的清單、留言
 ```
+
+回饋的四個軸與選項文案都由情報桌定義（`feedback.VOTES`／`OVERALL`），`daily-items`
+的輸出裡就有 `vote_options`：介面端照著畫按鈕就好，文案不用在兩邊各維護一份。
 
 ---
 
@@ -148,9 +160,12 @@ python -m newsdesk.cli telegram-check         # 確認 bot 與 chat id（不會�
 
 ### P3 回饋與來源調校（10/7 至 10/26，和試聽期重疊）
 
-- [ ] 決定回饋走 ClawBot 還是另開 bot（D8）
-- [ ] 👍／👎 對回 `daily_items` 的編號；`/missed` 回報漏掉的大事
-- [ ] 回饋進挑選：最近的 👍／👎 當範例、來源權重；👎 隨時間淡化（D10）
+- [x] 決定回饋走 ClawBot，不另開 bot（D8 → D11）
+- [x] 四個軸的回饋對回編號；回報漏掉的、自由文字（D12）
+- [x] 回饋進挑選：淡化的傾向、來源降配額、探索不受影響（D13）
+- [ ] ClawBot 那邊的 `/news_daily`、`/news_fb` 與按鈕（在那個 repo 的分支上）
+- [ ] 切換排程：ClawBot `/routine_add` 建好之後移除 Windows 的 `Newsdesk-Daily`
+      （`.\scripts\schedule.ps1 -Job daily -Action remove`）
 - [ ] 來源體檢：四週沒拿過 👍 的來源降級；補成長類來源（照
       [docs/fast_prompt/add_source.md](fast_prompt/add_source.md) 實際連線驗證；候選有
       商業周刊、天下、遠見、經理人、換日線、閱讀前哨站，幾個已知沒有公開 feed）
@@ -225,9 +240,12 @@ python -m newsdesk.cli telegram-check         # 確認 bot 與 chat id（不會�
 
 ## 風險與已知限制
 
-- **電腦要在早上醒著。** 錯過的時段開機後會補跑，但電腦整天沒開就沒有簡報。
-- **訂閱額度用完**時簡報產生不了；程式會傳一則訊息說明原因，不會默默少一天。
-- **共用 ClawBot：** 情報桌只能送、不能收，回饋要另外設計（D8）。
+- **ClawBot 要開著。** 這是 D11 換來的代價：Windows 工作排程器「錯過的時段開機後會補跑」，
+  ClawBot 的 routine 是比對「現在幾點幾分」，06:30 沒開就不會補。所以排兩個時段
+  （06:30、12:00）＋`--once-per-day`：跑過的那天第二次是空操作、不花錢。
+- **訂閱額度用完**時簡報產生不了；`ok=false` 帶原因，由 ClawBot 告訴使用者，不會默默少一天。
+- **舊的簡報沒有 `daily_positions`**（這張表是 2026-10-03 才加的），所以 10/3 之前那幾天
+  `daily-items` 查不到標題、不能回饋。不補舊資料：回饋本來就是當天的事。
 - 有些網站擋全文抓取。成長類抓不到全文時只能用 feed 摘要，重點會比較少。
 - 論文的篇數是 AI 估的，顯示成「約 N 篇」。
 - 推給自己看屬於私人使用；如果之後要分享給別人，只能用自己寫的文字。
