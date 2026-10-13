@@ -1,6 +1,6 @@
 # 交接文件：情報桌的下一步
 
-> 最後更新：2026-10-03（交付與回饋改成解耦，見 D11–D13）。
+> 最後更新：2026-10-13（逐則星等評分與「今天沒空看」，見 D14）。
 > 寫給之後接手這個專案的人，包括之後的 Claude 工作階段。這份記錄**做了哪些決定、
 > 為什麼、做到哪裡了、接下來做什麼、怎麼驗收**。
 >
@@ -80,6 +80,7 @@
 | D11 | **交付解耦（2026-10-03，取代 D3／D4 的做法）**：情報桌不碰 Telegram，只提供 CLI：`daily --json`（產出內容與編號）、`daily-items`（有哪幾則、哪些還沒回饋）、`feedback`（收回饋，也吃 stdin 的一包 JSON）。ClawBot 用它自己的 routine（`/routine_add 06:30 /news_daily`）呼叫，拿到 JSON 自己決定怎麼送、怎麼問 | 每個專案都自己放一份 bot token、自己寫一個收發器，東西會散得到處都是、也沒人管得動。token 只存一份、互動只有一個地方做；ClawBot 本來就是「一直開著的 agent host」，排程、按鈕、表單、AI 助理都已經有了 | 情報桌自己送（原本的 D3）、Windows 工作排程器 `Newsdesk-Daily`（原本的 D4）。另一條沒選的是讓情報桌推進 ClawBot 的本機 HTTP 入口（127.0.0.1:8765）——那是給「隨時會發生的事件」用的，每日簡報的時間是排程決定的，拉比推簡單 |
 | D12 | **回饋分四個軸，不是一個 👍／👎**：想多看（like）／沒興趣（topic）／不夠重要（importance）／沒寫好（craft）。整則簡報另有一個整體評價，再加「漏掉了」與自由文字。**craft 完全不影響選材**，只進品質報表 | 「題材我最愛但摘要寫得很爛」如果只能按 👎，系統會從此不再推他最愛的題材——這正是 D10 要防的收窄，而且是自己造成的。使用者明確說過：文章寫得好不好見仁見智，先收集、不要劇烈改動 | 單一的 👍／👎；也沒有做分數模型或訓練（使用者說過推薦系統先不要做那麼複雜） |
 | D13 | **回饋怎麼生效**：淡化＝超過時間窗就不出現在 prompt 裡（負面 30 天、正面 60 天），不是算權重；進 prompt 時明寫「傾向參考、不是硬規則、名額照舊填滿」；唯一的硬數字是來源配額（四週沒拿過 👍 又三個以上負評 → 配額降到三分之一，**不停用**）；探索那一則不受任何回饋影響，並優先挑最近沒出現過的來源 | 真正決定選材的是興趣檔（`data/profile.md`）這份自然語言，所以回饋的長期產物是「興趣檔的下一版」，不是權重。寫死會收窄，完全不用又學不到東西 | 照點擊率／分數排序；永久封殺某個題材或來源 |
+| D14 | **逐則星等評分（2026-10-13）**：每一則「喜歡」「有用」各 1～5 顆星，加上可選的 ✂ 寫得不好與一句留言；評過可以再打開、再改，最後一次為準（整筆換掉，不跟上一次合併）。星星存在 `daily_ratings`，同時**換算成 D12 的軸**：喜歡 4–5 → like、1–2 → topic、3 或沒給 → 兩個都拿掉；有用 1–2 → importance、3–5 或沒給 → 拿掉；✂ → craft、沒勾 → 拿掉。「今天沒空看」只記時間（`daily_skips`），**沒有任何訊號**：等於沒有回覆，不進選材、不進報表、也不算回饋過，只留著之後看哪幾天忙 | 擁有者覺得一則一個單選太慢、評完也看不出哪些評過了（Telegram 那邊改成總表＋逐則評分）。星星比較好按，但它只是「輸入」：換算成軸之後，挑選、降配額、報表仍然只有一條路，D12（craft 不進選材）、D13（淡化、傾向不是規則）原封不動。**3 顆星是普通、不給方向**——只有兩端是有意義的表態，中間也算方向的話，隨手按的 3 顆星會慢慢把題材推來推去（D10 要防的）。有用只在低分時有作用，因為 importance 本來就只有負向；高分的「有用」先存著，之後分析用。沒空看不當負評：沒看就不知道好不好，當成訊號只會把忙的那幾天的題材壓下去 | 把星星加權成分數（D13 已經放棄分數模型）；原始星星用 `rate_like` 之類的軸塞進 `daily_feedback`（每一支讀它的查詢都得記得濾掉，漏一次就污染選材）；把「沒空看」當成整天的負評 |
 | D10 | **對抗「越推越窄」**：各段名額固定，少看的那一類也不會消失；每天一則「探索」刻意往外挑；之後加回饋時，👎 會隨時間淡化、不會永久封殺（要封殺得明講）；興趣檔（明說的目標）優先於點擊（行為）；每月列一次「最近被壓下去的主題」 | 使用者點出推薦系統最大的缺點：少看的題材會越來越少出現，最後完全消失 | 純粹照點擊率排序 |
 
 ### 還沒決定的
@@ -118,12 +119,39 @@ AI 失敗時 `ok=false` 帶一句原因，由 ClawBot 決定怎麼告訴使用�
 python -m newsdesk.cli daily --dry-run        # 只印出來，不記錄（還是會呼叫 AI）
 python -m newsdesk.cli daily --json           # bot 吃的格式（最後一行是 JSON）
 python -m newsdesk.cli daily-items --pending   # 今天哪幾則還沒回饋
-python -m newsdesk.cli feedback --item 3 --vote no-interest
+python -m newsdesk.cli feedback --item 3 --like 4 --useful 2   # 星等（D14）
+python -m newsdesk.cli feedback --item 3 --vote no-interest    # 舊的單選
+python -m newsdesk.cli feedback --skip         # 今天沒空看
 python -m newsdesk.cli feedback-report         # 來源體檢、寫得不好的清單、留言
 ```
 
 回饋的四個軸與選項文案都由情報桌定義（`feedback.VOTES`／`OVERALL`），`daily-items`
 的輸出裡就有 `vote_options`：介面端照著畫按鈕就好，文案不用在兩邊各維護一份。
+
+給 ClawBot 的約定（`--json`，印一行 JSON；欄位只加不改，舊的 `votes` 照樣收）：
+
+```jsonc
+// daily-items --day 2026-10-13 --json
+{"ok": true, "day": "2026-10-13",
+ "items": [{"position": 3, "section": "quick", "title": "…", "article_ids": [812],
+            "feedback": [{"axis": "like", "value": "good", "note": ""}],   // 換算之後的軸
+            "rating": {"like": 4, "useful": 2, "craft": false, "note": "",   // 沒評過是 null
+                       "at": "2026-10-13T00:12:34+00:00"},                  // 最後一次評的時間
+            "answered": true}],          // 評過星等，或按過舊的 👍／🚫
+ "pending": [1, 2], "overall": null, "notes": [], "missed": [],
+ "skipped_at": null,                     // 最後一次按「今天沒空看」的時間
+ "vote_options": [...], "overall_options": [...]}
+
+// feedback --stdin --json 收的一包（每個欄位都可以省略）
+{"day": "2026-10-13",
+ "ratings": [{"item": 3, "like": 4, "useful": 2, "craft": false, "note": ""}],
+ "skip": true,
+ "votes": [{"item": 5, "vote": "good", "note": ""}],
+ "overall": "ok", "note": "…", "missed": ["…"]}
+// 回 {ok, day, saved, unknown, pending, items}；items 的樣子同上。
+// like／useful 只收 1～5 的整數或 null；四樣（星星、craft=true、留言）都沒給、或值不合格，
+// 回 {"ok": false, "reason": "…"}，整包一筆都不寫。同一包裡 votes 先寫、ratings 後寫。
+```
 
 ---
 
@@ -167,6 +195,8 @@ python -m newsdesk.cli feedback-report         # 來源體檢、寫得不好的�
       （已併進它的 `master-init`）
 - [x] 切換排程：Windows 的 `Newsdesk-Daily` 已移除（2026-10-04），改成 ClawBot 的
       `/routine_add 06:30 /news_daily quiet` ＋ 12:00 補跑
+- [x] 逐則星等評分（喜歡／有用）、評過可以再改、今天沒空看：情報桌這邊的資料與 CLI（D14）
+- [ ] ClawBot 的 `/news_fb` 改成總表（1～N＋今天沒空看）＋逐則評分，接上 `ratings`／`skip`
 - [ ] 來源體檢：四週沒拿過 👍 的來源降級；補成長類來源（照
       [docs/fast_prompt/add_source.md](fast_prompt/add_source.md) 實際連線驗證；候選有
       商業周刊、天下、遠見、經理人、換日線、閱讀前哨站，幾個已知沒有公開 feed）
