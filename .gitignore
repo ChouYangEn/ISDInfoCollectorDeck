@@ -35,3 +35,7 @@ Thumbs.db
 *.log
 logs/
 tmp/
+
+# --- 工作單佇列 ---
+# 不是產出：ClawBot 的 /proj_inbox 把待辦的工作單丟進這裡，做完就刪掉
+_inbox/
