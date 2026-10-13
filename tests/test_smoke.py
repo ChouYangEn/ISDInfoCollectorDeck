@@ -546,6 +546,194 @@ def main() -> int:
           len(parts) >= 2 and all(len(p) <= daily.TG_LIMIT for p in parts)
           and "\n\n".join(parts) == long_text)
 
+    # ------------------------------------------------------- 星等評分 ---
+    # 另開一天、用一個還沒被回饋過的來源（arxiv_ai），報表上的數字才算得清楚。
+    print("\n星等評分與今天沒空看（D14）")
+    import contextlib
+    import io
+    import json
+    from collections import Counter
+
+    from newsdesk import cli
+
+    then = later + timedelta(days=1)
+    day3 = db.tw_day(then)
+    titles3 = {1: "星等一", 2: "星等二", 3: "星等三", 4: "星等四：先按過舊按鈕", 5: "星等五"}
+    ids3 = {pos: add("arxiv_ai", "ai", f"d-r{pos}", title, 40 + pos)
+            for pos, title in titles3.items()}
+    with db.tx() as c:
+        for pos, title in titles3.items():
+            c.execute("INSERT INTO daily_positions(day, position, section, title) VALUES (?,?,?,?)",
+                      (day3, pos, "quick", title))
+            c.execute("INSERT INTO daily_items(day, article_id, section, position, sent_at) "
+                      "VALUES (?,?,?,?,?)", (day3, ids3[pos], "quick", pos, db.now_iso()))
+
+    def axes3(pos: int) -> set:
+        return {f["axis"] for f in feedback.items(day3)["items"][pos - 1]["feedback"]}
+
+    def rating3(pos: int) -> dict | None:
+        got = feedback.items(day3)["items"][pos - 1]["rating"]
+        return {k: v for k, v in got.items() if k != "at"} if got else None
+
+    def run_cli(argv: list, stdin: str | None = None) -> tuple:
+        """在同一個程序裡跑 CLI，拿結束碼與最後一行 JSON（跟 ClawBot 讀的方式一樣）。"""
+        buf, old_stdin = io.StringIO(), sys.stdin
+        if stdin is not None:
+            sys.stdin = io.StringIO(stdin)
+        try:
+            with contextlib.redirect_stdout(buf):
+                code = cli.main(argv)
+        finally:
+            sys.stdin = old_stdin
+        lines = buf.getvalue().strip().splitlines()
+        return code, (json.loads(lines[-1]) if "--json" in argv else buf.getvalue())
+
+    fresh = feedback.items(day3)
+    check("還沒評過：每一則的 rating 是 null、skipped_at 是 null",
+          all(i["rating"] is None for i in fresh["items"]) and fresh["skipped_at"] is None
+          and fresh["pending"] == [1, 2, 3, 4, 5], str(fresh["pending"]))
+
+    code, out = run_cli(["daily-items", "--day", day3, "--json"])
+    old_keys = {"ok", "day", "items", "pending", "overall", "notes", "missed",
+                "vote_options", "overall_options"}
+    check("daily-items --json：原本的欄位都在，只多了 skipped_at",
+          code == 0 and set(out) == old_keys | {"skipped_at"}, str(sorted(out)))
+    check("daily-items --json：每一則多了 rating，其他欄位照舊",
+          set(out["items"][0]) == {"position", "section", "title", "article_ids", "feedback",
+                                   "rating", "answered"}, str(sorted(out["items"][0])))
+
+    r = feedback.record({"day": day3, "ratings": [
+        {"item": 1, "like": 5, "useful": 4, "craft": False, "note": "很有用"},
+        {"item": 2, "like": 1, "useful": 2, "craft": True},
+        {"item": 3, "like": 3},
+        {"item": 99, "like": 4}]})
+    check("收得下星等評分，那天不存在的編號跳過",
+          r["ok"] and r["saved"] == 3 and r["unknown"] == [99], str(r))
+    got = r["items"][0]["rating"]
+    check("回應就帶著剛剛的評分（連時間）",
+          {k: got[k] for k in ("like", "useful", "craft", "note")}
+          == {"like": 5, "useful": 4, "craft": False, "note": "很有用"} and got["at"], str(got))
+    check("喜歡 4–5 → 想多看", axes3(1) == {"like"}, str(axes3(1)))
+    check("喜歡 1–2 → 沒興趣；有用 1–2 → 不夠重要；✂ → 沒寫好",
+          axes3(2) == {"topic", "importance", "craft"}, str(axes3(2)))
+    check("3 顆星是普通，不留任何傾向", axes3(3) == set(), str(axes3(3)))
+    check("評過星等就算回饋過（3 顆星也是），還沒評的才在 pending",
+          r["pending"] == [4, 5] and r["items"][2]["answered"], str(r["pending"]))
+
+    feedback.record({"day": day3, "ratings": [{"item": 1, "like": 3}]})
+    check("重評整筆換掉：這次沒給的欄位清空，不跟上一次合併",
+          rating3(1) == {"like": 3, "useful": None, "craft": False, "note": ""}, str(rating3(1)))
+    check("改成 3 顆星清掉之前的「想多看」", axes3(1) == set(), str(axes3(1)))
+    feedback.record({"day": day3, "ratings": [{"item": 2, "like": 3, "useful": 3}]})
+    check("改成 3 顆星清掉之前的沒興趣、不夠重要；沒勾 ✂ 就拿掉沒寫好",
+          axes3(2) == set() and rating3(2)["craft"] is False, str(axes3(2)))
+    feedback.record({"day": day3, "ratings": [{"item": 1, "like": 2, "note": "不想看這類"}]})
+    check("想多看 → 沒興趣（最後一次為準）", axes3(1) == {"topic"}, str(axes3(1)))
+
+    conn = db.get_conn()
+
+    def snapshot() -> list:
+        return [tuple(row) for row in conn.execute(
+            "SELECT id, position, axis, value, note, created_at FROM daily_feedback "
+            "WHERE day=? ORDER BY id", (day3,))]
+
+    before = snapshot()
+    feedback.record({"day": day3, "ratings": [{"item": 1, "like": 2, "note": "不想看這類"}]})
+    check("同樣的評分再送一次，換算出來的軸一筆都不改寫", snapshot() == before)
+    check("一則只留一筆評分", conn.execute(
+        "SELECT count(*) FROM daily_ratings WHERE day=? AND position=1", (day3,)).fetchone()[0] == 1)
+
+    feedback.record({"day": day3, "votes": [{"item": 4, "vote": "good"},
+                                            {"item": 4, "vote": "unimportant"}]})
+    check("舊的單選按鈕照樣能用", axes3(4) == {"like", "importance"} and rating3(4) is None,
+          str(axes3(4)))
+    feedback.record({"day": day3, "ratings": [{"item": 4, "useful": 5}]})
+    check("之後評星等就以星等為準（喜歡沒給＝不留想多看；有用 5＝拿掉不重要）",
+          axes3(4) == set(), str(axes3(4)))
+    feedback.record({"day": day3, "votes": [{"item": 4, "vote": "no-interest"}],
+                     "ratings": [{"item": 4, "like": 5}]})
+    check("同一包裡兩種都給同一則：votes 先寫、ratings 後寫", axes3(4) == {"like"}, str(axes3(4)))
+
+    kept = rating3(2)
+    for bad_rating, label in [({"item": 2, "like": 0}, "0 顆星"), ({"item": 2, "like": 6}, "6 顆星"),
+                              ({"item": 2, "useful": "x"}, "字串"), ({"item": 2, "like": "4"}, "數字字串"),
+                              ({"item": 2, "like": True}, "true"), ({"item": 2, "like": 4.5}, "小數")]:
+        bad = feedback.record({"day": day3, "ratings": [{"item": 3, "like": 5}, bad_rating]})
+        check(f"星星不合格（{label}）直接拒絕", not bad["ok"] and "1～5" in bad["reason"],
+              str(bad))
+    bad = feedback.record({"day": day3, "ratings": [{"item": 2, "craft": "yes"}]})
+    check("craft 只收 true／false", not bad["ok"] and "craft" in bad["reason"], str(bad))
+    bad = feedback.record({"day": day3, "ratings": [
+        {"item": 2, "like": None, "useful": None, "craft": False, "note": "   "}]})
+    check("什麼都沒給的評分直接拒絕", not bad["ok"] and "空的" in bad["reason"], str(bad))
+    bad = feedback.record({"day": day3, "ratings": {"item": 2, "like": 4}})
+    check("ratings 不是陣列直接拒絕", not bad["ok"] and "陣列" in bad["reason"], str(bad))
+    check("一包裡只要有一筆不合格，整包都不寫（連前面合格的那筆）",
+          rating3(2) == kept and rating3(3)["like"] == 3, str(rating3(3)))
+
+    # 最後的樣子：1 沒興趣、2 喜歡但沒寫好、3 喜歡但不重要、4 喜歡（上面那包）
+    feedback.record({"day": day3, "ratings": [
+        {"item": 2, "like": 4, "craft": True, "note": "摘要太長"},
+        {"item": 3, "like": 5, "useful": 1, "note": "題材好，但這件不重要"}]})
+    s = feedback.signals(now=then)
+    check("星等換算出來的軸進挑選：想多看、沒興趣、不夠重要",
+          {"星等二", "星等三", "星等四：先按過舊按鈕"} <= set(s["liked"])
+          and "星等一" in s["avoid"] and "星等三" in s["dull"], str(s))
+    check("星等的 ✂ 一樣不進選材", "星等二" not in s["avoid"] + s["dull"], str(s))
+
+    rep = feedback.report(now=then)
+    src = next((x for x in rep["sources"] if x["source"] == "arxiv_ai"), {})
+    expect = Counter(f["axis"] for i in feedback.items(day3)["items"] for f in i["feedback"])
+    check("報表只數換算出來的軸，原始的星星不會多算一次",
+          src.get("sent") == 5 and all(src.get(a) == expect.get(a, 0)
+                                       for a in ("like", "topic", "importance", "craft")),
+          f"{src} vs {dict(expect)}")
+    check("寫得不好的清單帶著評分時寫的留言",
+          any(x["day"] == day3 and x["position"] == 2 and x["note"] == "摘要太長"
+              for x in rep["craft"]), str(rep["craft"]))
+    check("評分的留言進報表的留言，各一次",
+          sorted(n["text"] for n in rep["notes"] if n["day"] == day3)
+          == sorted(["不想看這類", "摘要太長", "題材好，但這件不重要"]), str(rep["notes"]))
+    check("評分的留言不混進那天的整體留言", feedback.items(day3)["notes"] == [])
+
+    before = (feedback.signals(now=then), feedback.report(now=then),
+              feedback.source_caps(daily.SOURCE_CAP, now=then), feedback.items(day3))
+    r = feedback.record({"day": day3, "skip": True})
+    after = (feedback.signals(now=then), feedback.report(now=then),
+             feedback.source_caps(daily.SOURCE_CAP, now=then), feedback.items(day3))
+    check("今天沒空看：記下時間", r["ok"] and r["saved"] == 1 and after[3]["skipped_at"], str(r))
+    check("今天沒空看不影響選材、降配額、報表",
+          before[0] == after[0] and before[1] == after[1] and before[2] == after[2])
+    check("今天沒空看不算回饋：pending、評分、整體留言都不變",
+          {k: v for k, v in before[3].items() if k != "skipped_at"}
+          == {k: v for k, v in after[3].items() if k != "skipped_at"})
+    feedback.record({"day": day3, "skip": True})
+    last = conn.execute("SELECT created_at FROM daily_skips WHERE day=? ORDER BY id DESC LIMIT 1",
+                        (day3,)).fetchone()[0]
+    check("按幾次記幾筆，skipped_at 是最後一次",
+          conn.execute("SELECT count(*) FROM daily_skips WHERE day=?", (day3,)).fetchone()[0] == 2
+          and feedback.items(day3)["skipped_at"] == last)
+    check("別天的 skipped_at 還是 null", feedback.items(day)["skipped_at"] is None)
+    bad = feedback.record({"day": day3, "skip": "yes"})
+    check("skip 只收 true／false", not bad["ok"] and "skip" in bad["reason"], str(bad))
+
+    code, out = run_cli(["daily-items", "--day", day3, "--json"])
+    item = out["items"][1]
+    check("daily-items --json 的 rating：like／useful／craft／note／at",
+          code == 0 and set(item["rating"]) == {"like", "useful", "craft", "note", "at"}
+          and item["rating"]["like"] == 4 and item["rating"]["useful"] is None
+          and item["rating"]["craft"] is True and item["answered"] is True
+          and out["items"][4]["rating"] is None and out["skipped_at"] == last, str(item))
+    code, out = run_cli(["feedback", "--day", day3, "--stdin", "--json"],
+                        json.dumps({"ratings": [{"item": 5, "like": 4, "useful": 2}]}))
+    check("feedback --stdin --json 收 ratings，回應照舊的樣子、每一則帶著 rating",
+          code == 0 and set(out) == {"ok", "day", "saved", "unknown", "pending", "items"}
+          and out["items"][4]["rating"]["like"] == 4 and out["pending"] == [], str(out)[:300])
+    code, out = run_cli(["feedback", "--day", day3, "--stdin", "--json"],
+                        json.dumps({"ratings": [{"item": 5, "like": 6}]}))
+    check("星星不合格時 CLI 回 ok=false 與原因、結束碼 1",
+          code == 1 and out["ok"] is False and "1～5" in out["reason"], str(out))
+
     print(f"\n{console.BOLD}{PASS} 通過，{FAIL} 失敗{console.OFF}")
     if FAIL == 0:
         print(f"{console.GREEN}整條路徑都通。{console.OFF}\n")
