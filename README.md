@@ -480,15 +480,22 @@ python -m newsdesk.cli daily --json --once-per-day   # bot 用的：今天跑過
 
 ### 回饋
 
-看完之後可以一則一則回饋，**四個軸分開**（只有一個 👍／👎 的話，「題材喜歡但寫得爛」
+看完之後一則一則評：**喜歡**、**有用**各 1～5 顆星，可以再勾 ✂ 寫得不好、寫一句留言。
+評過的可以再打開、再改，最後一次為準。整天沒空看就按「今天沒空看」——只記下來，
+不當成任何回饋（沒看就不知道好不好）。
+
+星星會換算成**四個分開的軸**，挑選看的是軸（只有一個 👍／👎 的話，「題材喜歡但寫得爛」
 會讓系統從此不再推你最愛的題材）：
 
-| 選項 | 意思 | 會怎樣 |
+| 軸 | 什麼時候 | 會怎樣 |
 |---|---|---|
-| 👍 好 | 這類想多看 | 進挑選的正面例子（60 天內） |
-| 🚫 沒興趣 | 題材不要 | 進負面例子（30 天內）；來源長期沒 👍 又多次被嫌 → 配額降三分之一 |
-| 🥱 不重要 | 題材對，這件事不值得佔名額 | 只調整「什麼算大事」的判準 |
-| ✂️ 沒寫好 | 選得對，寫得爛 | **完全不影響選材**，只進品質報表 |
+| 👍 想多看 | 喜歡 4–5 星 | 進挑選的正面例子（60 天內） |
+| 🚫 沒興趣 | 喜歡 1–2 星 | 進負面例子（30 天內）；來源長期沒 👍 又多次被嫌 → 配額降三分之一 |
+| 🥱 不重要 | 有用 1–2 星 | 題材對，這件事不值得佔名額：只調整「什麼算大事」的判準 |
+| ✂️ 沒寫好 | 勾了 ✂ | 選得對，寫得爛：**完全不影響選材**，只進品質報表 |
+
+喜歡 3 星是「普通」，不留任何傾向。舊的單選（`--vote good`／`no-interest`／
+`unimportant`／`bad-writing`）照樣能用，直接記一個軸。
 
 另外有整則簡報的評價（🔥／😐／🗑）、回報「這個你漏了」、以及自由文字（不當場解析，
 累積起來給人看、或拿去改興趣檔）。淡化就是「超過時間窗就不出現在 prompt 裡」，
@@ -496,10 +503,16 @@ python -m newsdesk.cli daily --json --once-per-day   # bot 用的：今天跑過
 
 ```powershell
 python -m newsdesk.cli daily-items --pending           # 今天哪幾則還沒回饋
-python -m newsdesk.cli feedback --item 3 --vote no-interest
+python -m newsdesk.cli feedback --item 3 --like 4 --useful 2         # 再評一次就整筆換掉
+python -m newsdesk.cli feedback --item 3 --like 5 --craft --note "摘要太長"
+python -m newsdesk.cli feedback --skip                 # 今天沒空看
+python -m newsdesk.cli feedback --item 3 --vote no-interest           # 舊的單選
 python -m newsdesk.cli feedback --overall ok --note "今天普通" --missed "台積電法說會"
 python -m newsdesk.cli feedback-report                 # 來源體檢、寫得不好的清單、留言
 ```
+
+給程式吃的 JSON 格式（`daily-items --json`、`feedback --stdin --json`）寫在
+[docs/handoff.md](docs/handoff.md) 的「現在的架構」。
 
 ---
 
@@ -615,7 +628,8 @@ python -m newsdesk.cli daily --at 2026-09-15T07:00 --no-fetch --dry-run  # 重�
 
 # 回饋
 python -m newsdesk.cli daily-items --pending   # 今天哪幾則還沒回饋
-python -m newsdesk.cli feedback --item 3 --vote good
+python -m newsdesk.cli feedback --item 3 --like 4 --useful 2   # 星等；再評一次整筆換掉
+python -m newsdesk.cli feedback --skip         # 今天沒空看（不算回饋）
 python -m newsdesk.cli feedback-report
 
 python -m newsdesk.cli export            # 全部倒成 JSON
@@ -677,7 +691,7 @@ newsdesk/
 │   ├── ai.py                 呼叫 Claude 的傳輸層＋單篇摘要／二次加工
 │   ├── briefs.py             整理台：選材、成本預估、兩段式整理、引用驗證
 │   ├── daily.py              每日簡報：候選、兩段式挑選與寫稿、組成訊息（不送訊息）
-│   ├── feedback.py           回饋：四個軸、淡化、來源體檢
+│   ├── feedback.py           回饋：星等換算成四個軸、淡化、來源體檢
 │   ├── vendor/
 │   │   └── claude_subscription.py  vendor 自 ClaudeLogin，經官方 Claude Code CLI 呼叫 Claude
 │   ├── web.py                Flask + JSON API

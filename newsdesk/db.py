@@ -177,6 +177,7 @@ CREATE TABLE IF NOT EXISTS daily_positions (
 --   overall    對整則簡報的評價（position 是 NULL）
 --   note       自由文字；不當場解析，累積起來給人看、或拿去改興趣檔
 -- 把三件事壓成一個 👍／👎 的後果是「寫得爛」會讓系統不再推你最愛的題材。
+-- 星等評分（daily_ratings）也是換算成這幾個軸寫進來，見 feedback._apply_rating()。
 CREATE TABLE IF NOT EXISTS daily_feedback (
     id         INTEGER PRIMARY KEY,
     day        TEXT NOT NULL,
@@ -199,6 +200,30 @@ CREATE TABLE IF NOT EXISTS daily_missed (
     text       TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+-- 逐則的星等評分（D14）：使用者「給了什麼」。一則只留一筆，重評整筆換掉。
+-- 它對選材的效果另外換算成 daily_feedback 的軸（like／topic／importance／craft），
+-- 所以 signals()、source_caps() 照舊只看 daily_feedback，不會多一條路；
+-- 這張表負責「再打開時看得到剛剛給了幾顆星」，以及之後的分析。
+CREATE TABLE IF NOT EXISTS daily_ratings (
+    day          TEXT NOT NULL,
+    position     INTEGER NOT NULL,
+    like_stars   INTEGER,                     -- 喜歡 1–5，NULL＝沒給
+    useful_stars INTEGER,                     -- 有用 1–5，NULL＝沒給
+    craft        INTEGER NOT NULL DEFAULT 0,  -- 1＝寫得不好
+    note         TEXT,
+    rated_at     TEXT NOT NULL,               -- 最後一次評的時間
+    PRIMARY KEY (day, position)
+);
+
+-- 「今天沒空看」。**不是回饋**：效果等於沒有回覆，不進選材、不進報表，
+-- 只留著之後看「哪幾天忙」。按幾次就記幾筆，介面顯示最後一次。
+CREATE TABLE IF NOT EXISTS daily_skips (
+    id         INTEGER PRIMARY KEY,
+    day        TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_daily_skips_day ON daily_skips(day);
 
 CREATE TABLE IF NOT EXISTS articles (
     id             INTEGER PRIMARY KEY,

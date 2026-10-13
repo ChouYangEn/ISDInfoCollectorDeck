@@ -1,8 +1,8 @@
 """讀者回饋：收進來、淡化、變成下一期挑選時的傾向。
 
     options()      有哪些回饋選項（給介面照著畫按鈕，文案不要在兩邊各寫一份）
-    items(day)     那天的簡報有哪幾則、哪幾則還沒回饋過
-    record(payload) 收一包回饋（單則的、整體的、自由文字、漏掉的）
+    items(day)     那天的簡報有哪幾則、各自的評分、哪幾則還沒回饋過
+    record(payload) 收一包回饋（單則的選項或星等、整體的、自由文字、漏掉的、今天沒空看）
     signals()      給挑選用的傾向：避開什麼、想多看什麼、曾經漏掉什麼
     source_caps()  長期沒被喜歡的來源，少送一點標題給 AI
     report(days)   來源體檢與品質問題清單，給人看的
@@ -18,10 +18,16 @@
 - **興趣檔（data/profile.md）才是主體。** 挑選是模型讀自然語言做的，所以這裡產生的
   是「給模型看的傾向」與「給人看的報表」，不是分數模型；要長期改變方向，
   是人去改興趣檔。這也是為什麼不需要訓練任何東西。
+- **星等是輸入，軸才是效果（D14）。** 逐則的「喜歡／有用」各 1～5 顆星，存在
+  daily_ratings（再打開時看得到）；同時換算成上面那幾個軸寫進 daily_feedback，
+  所以挑選、降配額、報表只有一條路，不會因為多了星星就多一套規則。
+- **「今天沒空看」不是回饋。** 它等於沒有回覆：不進選材、不進報表、不算回饋過，
+  只記下來給之後看「哪幾天忙」。
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 from . import db
@@ -40,6 +46,13 @@ OVERALL: dict[str, str] = {"good": "🔥 今天很好", "ok": "😐 普通", "ba
 # 「不重要」與「沒寫好」是各自獨立的，可以跟其他的並存
 # （題材喜歡、但這件事不重要，是完全合理的組合）。
 _OPPOSITE = {"like": "topic", "topic": "like"}
+
+# 星等評分（D14）換算成軸的門檻。只有兩端有方向；3 顆星是「普通」，不留任何傾向。
+#   喜歡 ≥4 → like（想多看）   喜歡 ≤2 → topic（沒興趣）   3 或沒給 → 兩個都拿掉
+#   有用 ≤2 → importance（不夠重要）                       3–5 或沒給 → 拿掉
+#   寫得不好 → craft（一樣只進品質報表）                    沒勾 → 拿掉
+STARS = range(1, 6)
+LIKE_UP, LIKE_DOWN, USEFUL_DOWN = 4, 2, 2
 
 # 回饋能往回看多久（天）。正面的窗刻意比負面的長，見上面的設計說明。
 WINDOW_DAYS = {"like": 60, "topic": 30, "importance": 30, "missed": 30}
@@ -68,8 +81,18 @@ def _cut(now: datetime, days: int) -> str:
 # 查
 # ---------------------------------------------------------------------------
 
+def _rating_view(row) -> dict:
+    """daily_ratings 的一列 → 介面看到的 rating。"""
+    return {"like": row["like_stars"], "useful": row["useful_stars"],
+            "craft": bool(row["craft"]), "note": row["note"] or "", "at": row["rated_at"]}
+
+
 def items(day: str, *, pending_only: bool = False) -> dict:
-    """那天的簡報有哪幾則、各自已經收到什麼回饋。pending＝還沒回饋過的編號。"""
+    """那天的簡報有哪幾則、各自已經收到什麼回饋。pending＝還沒回饋過的編號。
+
+    每一則的 rating 是最後一次的星等評分（沒評過是 None）；feedback 是換算之後的軸
+    （連同舊的單選按鈕），介面拿它畫圖示。skipped_at 是最後一次按「今天沒空看」的時間。
+    """
     conn = db.get_conn()
     rows = conn.execute(
         "SELECT position, section, title FROM daily_positions WHERE day=? ORDER BY position",
@@ -92,22 +115,30 @@ def items(day: str, *, pending_only: bool = False) -> dict:
             given.setdefault(r["position"], []).append(
                 {"axis": r["axis"], "value": r["value"], "note": r["note"] or ""})
 
+    ratings = {r["position"]: _rating_view(r) for r in conn.execute(
+        "SELECT position, like_stars, useful_stars, craft, note, rated_at "
+        "FROM daily_ratings WHERE day=?", (day,))}
+
     out = []
     for r in rows:
         p = r["position"]
-        # 只有「這類好不好」算回饋過了：單獨按「沒寫好」是品質問題，還沒表態喜不喜歡。
-        done = any(f["axis"] in ("like", "topic") for f in given.get(p, []))
+        # 評過星等就算回饋過了（介面上那一格變綠）。舊的單選按鈕則只有「這類好不好」
+        # 算：單獨按「沒寫好」是品質問題，還沒表態喜不喜歡。
+        done = p in ratings or any(f["axis"] in ("like", "topic") for f in given.get(p, []))
         if pending_only and done:
             continue
         out.append({"position": p, "section": r["section"], "title": r["title"],
                     "article_ids": articles.get(p, []), "feedback": given.get(p, []),
-                    "answered": done})
+                    "rating": ratings.get(p), "answered": done})
 
     missed = [r["text"] for r in conn.execute(
         "SELECT text FROM daily_missed WHERE day=? ORDER BY id", (day,))]
+    skip = conn.execute(
+        "SELECT created_at FROM daily_skips WHERE day=? ORDER BY id DESC LIMIT 1", (day,)).fetchone()
     return {"ok": True, "day": day, "items": out,
             "pending": [i["position"] for i in out if not i["answered"]],
-            "overall": overall, "notes": notes, "missed": missed, **options()}
+            "overall": overall, "notes": notes, "missed": missed,
+            "skipped_at": skip["created_at"] if skip else None, **options()}
 
 
 # ---------------------------------------------------------------------------
@@ -126,15 +157,89 @@ def _save(conn, day: str, position: int | None, axis: str, value: str, note: str
         "VALUES (?,?,?,?,?,?)", (day, position, axis, value, note or None, db.now_iso()))
 
 
+def _keep(conn, day: str, position: int, axis: str, value: str) -> None:
+    """這一則要有這個軸。已經是同一個值就不動它（重評同樣的分數不該改寫任何東西）。"""
+    row = conn.execute("SELECT value FROM daily_feedback WHERE day=? AND position=? AND axis=?",
+                       (day, position, axis)).fetchone()
+    if row is None or row["value"] != value:
+        _save(conn, day, position, axis, value, None)
+
+
+def _drop(conn, day: str, position: int, *axes: str) -> None:
+    conn.execute(
+        f"DELETE FROM daily_feedback WHERE day=? AND position=? "
+        f"AND axis IN ({','.join('?' * len(axes))})", (day, position, *axes))
+
+
+def _apply_rating(conn, day: str, position: int, rating: dict) -> None:
+    """星等換算成軸（門檻見 LIKE_UP 那幾行）。這一則的四個軸整組由這次評分決定：
+    之前的評分或舊按鈕留下的，這次沒有對應的就拿掉——最後一次為準。"""
+    like, useful = rating["like"], rating["useful"]
+    if like is not None and like >= LIKE_UP:
+        _keep(conn, day, position, "like", VOTES["good"]["value"])
+        _drop(conn, day, position, "topic")
+    elif like is not None and like <= LIKE_DOWN:
+        _keep(conn, day, position, "topic", VOTES["no-interest"]["value"])
+        _drop(conn, day, position, "like")
+    else:
+        _drop(conn, day, position, "like", "topic")
+    if useful is not None and useful <= USEFUL_DOWN:
+        _keep(conn, day, position, "importance", VOTES["unimportant"]["value"])
+    else:
+        _drop(conn, day, position, "importance")
+    if rating["craft"]:
+        _keep(conn, day, position, "craft", VOTES["bad-writing"]["value"])
+    else:
+        _drop(conn, day, position, "craft")
+
+
+def _show(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _parse_rating(raw) -> dict:
+    """檢查一筆星等評分，回傳整理過的版本；不合格丟 ValueError（訊息直接給使用者看）。
+
+    星星只收 1～5 的整數或 null。0、6、"4"、true 一律拒絕，不替人猜意思。
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(f"ratings 的每一筆要是物件，收到 {_show(raw)}")
+    item = raw.get("item")
+    stars = {}
+    for field in ("like", "useful"):
+        v = raw.get(field)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v not in STARS):
+            raise ValueError(f"第 {item} 則的 {field} 只能是 1～5 的整數或 null，收到 {_show(v)}")
+        stars[field] = v
+    craft = raw.get("craft")
+    if craft is not None and not isinstance(craft, bool):
+        raise ValueError(f"第 {item} 則的 craft 只能是 true／false，收到 {_show(craft)}")
+    note = raw.get("note")
+    if note is not None and not isinstance(note, str):
+        raise ValueError(f"第 {item} 則的 note 要是文字，收到 {_show(note)}")
+    rating = {"item": item, **stars, "craft": bool(craft), "note": (note or "").strip()}
+    if rating["like"] is None and rating["useful"] is None and not rating["craft"] \
+            and not rating["note"]:
+        raise ValueError(f"第 {item} 則的評分是空的：喜歡、有用、寫得不好、留言至少要有一個")
+    return rating
+
+
 def record(payload: dict, *, now: datetime | None = None) -> dict:
     """收一包回饋。
 
     payload（全部欄位都可以省略，只給有的）：
         {"day": "2026-10-03",
          "votes": [{"item": 3, "vote": "good", "note": "這篇真的有用"}],
+         "ratings": [{"item": 4, "like": 4, "useful": 2, "craft": false, "note": ""}],
          "overall": "ok",
          "note": "今天整體很糟",
-         "missed": ["台積電法說會沒出現"]}
+         "missed": ["台積電法說會沒出現"],
+         "skip": true}
+
+    ratings 是星等評分（D14）：同一則再評一次就整筆換掉；like／useful 各是 1～5 或
+    null，四個欄位至少要有一個（星星、craft=true、或留言）。同一包裡 votes 先寫、
+    ratings 後寫，所以兩個都給同一則時以星等為準。skip＝今天沒空看，只記時間、
+    不碰其他任何東西。
 
     回傳 {"ok", "day", "saved", "unknown", "pending", "items"}；unknown 是那天不存在的編號。
     """
@@ -158,20 +263,54 @@ def record(payload: dict, *, now: datetime | None = None) -> dict:
         if name not in VOTES:
             return {"ok": False, "day": day,
                     "reason": f"vote 只能是 {'／'.join(VOTES)}，收到 {name or '（空的）'}"}
+    raw_ratings = payload.get("ratings") or []
+    if not isinstance(raw_ratings, list):
+        return {"ok": False, "day": day, "reason": f"ratings 要是陣列，收到 {_show(raw_ratings)}"}
+    skip = payload.get("skip")
+    if skip is not None and not isinstance(skip, bool):
+        return {"ok": False, "day": day, "reason": f"skip 只能是 true／false，收到 {_show(skip)}"}
+    try:
+        ratings = [_parse_rating(r) for r in raw_ratings]
+    except ValueError as e:
+        return {"ok": False, "day": day, "reason": str(e)}
 
     saved, unknown = 0, []
+
+    def position_of(item) -> int | None:
+        """那天真的有這一則就回編號，沒有就記進 unknown。"""
+        try:
+            position = int(item)
+        except (TypeError, ValueError):
+            unknown.append(item)
+            return None
+        if position not in known:
+            unknown.append(position)
+            return None
+        return position
+
     with db.tx() as c:
         for v in votes:
-            try:
-                position = int(v.get("item"))
-            except (TypeError, ValueError):
-                unknown.append(v.get("item"))
-                continue
-            if position not in known:
-                unknown.append(position)
+            position = position_of(v.get("item"))
+            if position is None:
                 continue
             spec = VOTES[str(v["vote"]).strip()]
             _save(c, day, position, spec["axis"], spec["value"], str(v.get("note") or "").strip())
+            saved += 1
+        for r in ratings:
+            position = position_of(r["item"])
+            if position is None:
+                continue
+            c.execute(
+                "INSERT OR REPLACE INTO daily_ratings"
+                "(day, position, like_stars, useful_stars, craft, note, rated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (day, position, r["like"], r["useful"], int(r["craft"]), r["note"] or None,
+                 db.now_iso()))
+            _apply_rating(c, day, position, r)
+            saved += 1
+        if skip:
+            c.execute("INSERT INTO daily_skips(day, created_at) VALUES (?,?)",
+                      (day, db.now_iso()))
             saved += 1
         if overall:
             _save(c, day, None, "overall", overall, None)
@@ -289,21 +428,30 @@ def report(days: int = SOURCE_REVIEW_DAYS, now: datetime | None = None) -> dict:
         if r["key"] in sources and r["axis"] in ("like", "topic", "importance", "craft"):
             sources[r["key"]][r["axis"]] = r["n"]
 
+    # 星等評分換算出來的 craft 本身不帶留言，留言在評分那一筆，拿來當「哪裡寫得不好」
     craft = [{"day": r["day"], "position": r["position"], "title": r["title"], "note": r["note"]}
              for r in conn.execute(
-                 """SELECT f.day, f.position, p.title, f.note FROM daily_feedback f
+                 """SELECT f.day, f.position, p.title,
+                           COALESCE(NULLIF(f.note, ''), NULLIF(rt.note, '')) AS note
+                    FROM daily_feedback f
                     JOIN daily_positions p ON p.day = f.day AND p.position = f.position
+                    LEFT JOIN daily_ratings rt ON rt.day = f.day AND rt.position = f.position
                     WHERE f.axis='craft' AND f.day >= ? ORDER BY f.day DESC""", (cut,))]
     overall: dict[str, int] = {}
     for r in conn.execute(
             "SELECT value, count(*) n FROM daily_feedback WHERE axis='overall' AND day>=? "
             "GROUP BY value", (cut,)):
         overall[r["value"]] = r["n"]
-    # 自由文字：整體的那幾則（axis='note'）和跟著某一則按鈕一起寫的，都收進來
+    # 自由文字：整體的那幾則（axis='note'）、跟著某一則按鈕一起寫的、跟著星等評分寫的，
+    # 都收進來。星星本身不在這裡——它們的效果已經換算成上面的軸算過了。
     notes = [{"day": r["day"], "position": r["position"], "text": r["note"]}
              for r in conn.execute(
-                 "SELECT day, position, note FROM daily_feedback "
-                 "WHERE note IS NOT NULL AND note <> '' AND day>=? ORDER BY day DESC", (cut,))]
+                 """SELECT day, position, note FROM (
+                        SELECT day, position, note, created_at AS at FROM daily_feedback
+                        UNION ALL
+                        SELECT day, position, note, rated_at AS at FROM daily_ratings)
+                    WHERE note IS NOT NULL AND note <> '' AND day>=?
+                    ORDER BY day DESC, at""", (cut,))]
     missed = [{"day": r["day"], "text": r["text"]} for r in conn.execute(
         "SELECT day, text FROM daily_missed WHERE day>=? ORDER BY day DESC", (cut,))]
 
