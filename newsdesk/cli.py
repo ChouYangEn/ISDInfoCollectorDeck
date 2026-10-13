@@ -251,6 +251,28 @@ def _day(value: str | None) -> str:
     return value
 
 
+def _tw_time(iso: str) -> str:
+    """資料庫裡的 UTC 時間 → 台灣時間的「月/日 時:分」，給人看的。"""
+    try:
+        return datetime.fromisoformat(iso).astimezone(db.TW).strftime("%m/%d %H:%M")
+    except ValueError:
+        return iso
+
+
+def _stars(rating: dict) -> str:
+    """一則星等評分的人看版本：喜歡★4 有用★2 ✂「留言」。沒給的那一項就不寫。"""
+    parts = []
+    if rating["like"] is not None:
+        parts.append(f"喜歡★{rating['like']}")
+    if rating["useful"] is not None:
+        parts.append(f"有用★{rating['useful']}")
+    if rating["craft"]:
+        parts.append("✂")
+    if rating["note"]:
+        parts.append(f"「{rating['note']}」")
+    return " ".join(parts)
+
+
 def cmd_daily_items(args) -> int:
     """那天的簡報有哪幾則、哪幾則還沒回饋過。回饋介面照這個畫選項。"""
     day = _day(args.day)
@@ -263,8 +285,15 @@ def cmd_daily_items(args) -> int:
         print(f"{day} 沒有{'還沒回饋的' if args.pending else ''}項目。")
         return 0
     print(f"{day} 的簡報（整體評價：{feedback.OVERALL.get(data['overall'] or '', '還沒給')}）\n")
+    if data["skipped_at"]:
+        print(f"{YELLOW}按過「今天沒空看」（{_tw_time(data['skipped_at'])}）{OFF}\n")
     for i in data["items"]:
-        marks = "、".join(f["axis"] for f in i["feedback"]) or f"{DIM}還沒回饋{OFF}"
+        axes = "、".join(f["axis"] for f in i["feedback"])
+        if i["rating"]:
+            # 星等是他給的，軸是換算出來、真的會影響挑選的那幾個
+            marks = _stars(i["rating"]) + (f"  {DIM}→ {axes}{OFF}" if axes else "")
+        else:
+            marks = axes or f"{DIM}還沒回饋{OFF}"
         print(f"{i['position']:>2}. [{i['section']}] {i['title']}\n    {marks}")
     for n in data["notes"]:
         print(f"\n{DIM}整體留言：{n}{OFF}")
@@ -273,7 +302,8 @@ def cmd_daily_items(args) -> int:
 
 
 def cmd_feedback(args) -> int:
-    """收回饋。單則用 --item/--vote，整體用 --overall，一次給一包用 --stdin。"""
+    """收回饋。單則用 --item 配 --like/--useful/--craft（星等）或 --vote（舊的單選），
+    整體用 --overall，今天沒空看用 --skip，一次給一包用 --stdin。"""
     payload: dict = {"day": _day(args.day)}
     if args.stdin:
         raw = json.load(sys.stdin)
@@ -282,14 +312,30 @@ def cmd_feedback(args) -> int:
             return 1
         payload.update(raw)
         payload["day"] = _day(raw.get("day") or args.day)
+    rated = args.like is not None or args.useful is not None or args.craft
     if args.item is not None:
-        if not args.vote:
-            print(f"{RED}--item 要配 --vote（{'／'.join(feedback.VOTES)}）{OFF}")
+        if args.vote and rated:
+            print(f"{RED}--vote 跟 --like／--useful／--craft 擇一：前者是舊的單選，後者是星等評分{OFF}")
             return 1
-        payload.setdefault("votes", []).append(
-            {"item": args.item, "vote": args.vote, "note": args.note or ""})
+        if args.vote:
+            payload.setdefault("votes", []).append(
+                {"item": args.item, "vote": args.vote, "note": args.note or ""})
+        elif rated:
+            # 星星合不合格交給 feedback.record 檢查，--json 時才會拿到 JSON 的錯誤訊息
+            payload.setdefault("ratings", []).append(
+                {"item": args.item, "like": args.like, "useful": args.useful,
+                 "craft": args.craft, "note": args.note or ""})
+        else:
+            print(f"{RED}--item 要配 --like／--useful／--craft（星等），"
+                  f"或 --vote（{'／'.join(feedback.VOTES)}）{OFF}")
+            return 1
+    elif rated:
+        print(f"{RED}--like／--useful／--craft 要配 --item（評哪一則）{OFF}")
+        return 1
     elif args.note:
         payload["note"] = args.note
+    if args.skip:
+        payload["skip"] = True
     if args.overall:
         payload["overall"] = args.overall
     if args.missed:
@@ -447,14 +493,23 @@ def main(argv=None) -> int:
     p = sub.add_parser("feedback", help="記下讀者的回饋")
     p.add_argument("--day", default="today", help="today／yesterday／YYYY-MM-DD")
     p.add_argument("--item", type=int, default=None, help="簡報裡的編號")
+    p.add_argument("--like", type=int, default=None, metavar="1-5",
+                   help="喜歡幾顆星（配 --item；再評一次會整筆換掉）")
+    p.add_argument("--useful", type=int, default=None, metavar="1-5",
+                   help="有用幾顆星（配 --item）")
+    p.add_argument("--craft", action="store_true", help="✂ 寫得不好（配 --item，跟星等一起記）")
     p.add_argument("--vote", choices=list(feedback.VOTES), default=None,
-                   help="；".join(f"{k}＝{v['label']}" for k, v in feedback.VOTES.items()))
+                   help="舊的單選：" + "；".join(f"{k}＝{v['label']}"
+                                                for k, v in feedback.VOTES.items()))
     p.add_argument("--overall", choices=list(feedback.OVERALL), default=None,
                    help="對整則簡報的評價")
     p.add_argument("--note", default=None, help="自由文字；配 --item 就是對那一則說的")
     p.add_argument("--missed", action="append", help="回報漏掉的事，可重複")
+    p.add_argument("--skip", action="store_true",
+                   help="今天沒空看（只記時間，不影響選材、不算回饋）")
     p.add_argument("--stdin", action="store_true",
-                   help='從 stdin 收一包 JSON：{"votes":[{"item":3,"vote":"good"}],"overall":"ok"}')
+                   help='從 stdin 收一包 JSON：{"ratings":[{"item":3,"like":4,"useful":2}],'
+                        '"votes":[{"item":5,"vote":"good"}],"overall":"ok","skip":true}')
     p.add_argument("--json", action="store_true", help="印一行 JSON，給 bot 吃")
     p.set_defaults(func=cmd_feedback)
 

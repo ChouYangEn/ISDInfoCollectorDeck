@@ -734,6 +734,31 @@ def main() -> int:
     check("星星不合格時 CLI 回 ok=false 與原因、結束碼 1",
           code == 1 and out["ok"] is False and "1～5" in out["reason"], str(out))
 
+    code, out = run_cli(["feedback", "--day", day3, "--item", "5", "--like", "1", "--useful", "5",
+                         "--craft", "--note", "手動評的", "--json"])
+    check("手動打的 --item --like --useful --craft --note 記成一筆星等評分",
+          code == 0 and {k: v for k, v in out["items"][4]["rating"].items() if k != "at"}
+          == {"like": 1, "useful": 5, "craft": True, "note": "手動評的"}
+          and axes3(5) == {"topic", "craft"}, str(out)[:300])
+    code, out = run_cli(["feedback", "--day", day3, "--item", "5", "--useful", "9", "--json"])
+    check("手動打的星星超出範圍也回 JSON 的原因（不是 argparse 的錯誤）",
+          code == 1 and "1～5" in out["reason"], str(out))
+    code, text = run_cli(["feedback", "--day", day3, "--item", "5", "--like", "4",
+                          "--vote", "good"])
+    check("--vote 跟星等不能一起給", code == 1 and "擇一" in text, text)
+    code, text = run_cli(["feedback", "--day", day3, "--like", "4"])
+    check("星等沒配 --item 直接拒絕", code == 1 and "--item" in text, text)
+    n_skips = conn.execute("SELECT count(*) FROM daily_skips WHERE day=?", (day3,)).fetchone()[0]
+    code, out = run_cli(["feedback", "--day", day3, "--skip", "--json"])
+    check("--skip 記一筆今天沒空看", code == 0 and out["saved"] == 1 and conn.execute(
+        "SELECT count(*) FROM daily_skips WHERE day=?", (day3,)).fetchone()[0] == n_skips + 1)
+
+    code, text = run_cli(["daily-items", "--day", day3])
+    check("daily-items 給人看的版本畫出星星、✂、留言，以及換算成哪些軸",
+          code == 0 and "喜歡★1 有用★5 ✂ 「手動評的」" in text and "→ topic、craft" in text,
+          text)
+    check("daily-items 給人看的版本寫出按過今天沒空看", "今天沒空看" in text, text)
+
     print(f"\n{console.BOLD}{PASS} 通過，{FAIL} 失敗{console.OFF}")
     if FAIL == 0:
         print(f"{console.GREEN}整條路徑都通。{console.OFF}\n")
